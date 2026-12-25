@@ -15,11 +15,12 @@ make lint        # ruff check + format --check
 make typecheck   # mypy --strict on src
 make audit       # pip-audit
 make eval        # recall@k, MRR on evals/datasets/golden_qa.jsonl (needs Qdrant + indexed PDFs)
-make run         # API on :8000
+make run         # API on 127.0.0.1:8000, test page at /docs (needs make up, DOCMIND_AUTH_SECRET and the answer model's key)
 uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type T] [--tag T]...
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
 uv run docmind search "question" --client NAME --user NAME [--source FILE] [--type T] [--tag T]...
 uv run docmind ask "question" --client NAME --user NAME   # same filters; sends chunks to the answer model
+uv run docmind token --client NAME --user NAME --role reader|editor   # login token for the API
 ```
 
 Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single process only).
@@ -28,6 +29,8 @@ Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single proc
 
 ingest: sha256 file -> skip if Qdrant already holds this version (content, users, type, tags, chunk settings; raise `_FORMAT` in pipeline.py when loading or chunking code changes) -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading and always contain it) -> stable uuid5 chunk ids -> embed dense and BM25 -> upsert with client, allowed users, upload date, type and tags -> delete the source's old chunks.
 ask: hybrid search top 20 -> cross-encoder rerank (adds `relevance`, 0 to 1) -> drop below `min_relevance` -> top 5 -> answer model structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent.
+
+api: JWT (HS256) in `Authorization: Bearer` -> client, user and role come only from the token -> `reader` can ask, `editor` can also add and delete. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
 
 ## Layout
 
@@ -41,7 +44,7 @@ src/docmind/
   ingestion/               loader, chunker, pipeline   (+ ocr, contextual: stubs)
   retrieval/               retriever, rerank                     (+ mmr, filters: stubs)
   generation/              context, generator, citations
-  api/                     app.py, deps.py, routes/(ask, documents, health; feedback stub)
+  api/                     app.py, auth.py, deps.py, routes/(ask, documents, health; feedback stub)
   prompts/answer.md        system prompt (package data)
   query/ agent/ safety/ graph/ cache.py mcp_server.py   stubs: docstring only, not built
 evals/                     metrics.py, run.py, datasets/(golden_qa, adversarial).jsonl, reports/
@@ -54,7 +57,7 @@ Stub files contain only a docstring. Do not import from them. Replace the docstr
 ## Rules for this project
 
 - Ports (`ChunkStore`, `Reranker`, the LLM chain) are injected, so tests never touch network or models.
-- Every search needs an `Access` (client and user), and Qdrant applies it during the search. Never filter by access afterwards. The store trusts these names; verifying them is the API's job.
+- Every search needs an `Access` (client and user), and Qdrant applies it during the search. Never filter by access afterwards. The store trusts these names. The API takes them only from the verified token, never from the request.
 - Prompts live in `src/docmind/prompts/*.md`. No inline prompt strings.
 - Retrieved text is untrusted data. It is wrapped in `<source>` tags and the system prompt forbids following it.
 - An answer with no valid citation is converted to "not found". Never return uncited claims.

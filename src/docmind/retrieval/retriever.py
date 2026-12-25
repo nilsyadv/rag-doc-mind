@@ -28,6 +28,6 @@ class Retriever:
         return list(self._reranker.compress_documents(found, question))
 
 
-def open_retriever(settings: Settings) -> Retriever:
-    store = open_store(settings, *load_embeddings(settings))
+def open_retriever(settings: Settings, store: ChunkStore | None = None) -> Retriever:
+    store = store or open_store(settings, *load_embeddings(settings))
     return Retriever(store, load_reranker(settings), settings.retrieve_k)

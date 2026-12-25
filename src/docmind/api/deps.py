@@ -1,0 +1,74 @@
+"""What endpoints need: the loaded services, and who is asking."""
+
+from dataclasses import dataclass
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from docmind.api.auth import Identity, Role, TokenAuth, load_auth
+from docmind.config import Settings
+from docmind.embeddings import load_embeddings
+from docmind.errors import AuthError
+from docmind.index import ChunkStore, open_store
+from docmind.ingestion.pipeline import IngestPipeline, open_pipeline
+from docmind.rag import RagService, build_service
+
+# auto_error is off so that a missing token gets the same answer as a wrong one.
+_bearer = HTTPBearer(auto_error=False)
+
+
+@dataclass(frozen=True)
+class Services:
+    auth: TokenAuth
+    store: ChunkStore
+    pipeline: IngestPipeline
+    rag: RagService
+    max_upload_bytes: int
+
+
+def load_services(settings: Settings) -> Services:
+    # First, so a missing secret is reported before the slow models load.
+    auth = load_auth(settings)
+    store = open_store(settings, *load_embeddings(settings))
+    return Services(
+        auth=auth,
+        store=store,
+        pipeline=open_pipeline(settings, store),
+        rag=build_service(settings, store),
+        max_upload_bytes=settings.max_upload_mb * 1024 * 1024,
+    )
+
+
+def _services(request: Request) -> Services:
+    services: Services = request.app.state.services
+    return services
+
+
+ServicesDep = Annotated[Services, Depends(_services)]
+
+
+def _logged_in(
+    services: ServicesDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Identity:
+    try:
+        return services.auth.verify(credentials.credentials if credentials else "")
+    except AuthError as err:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "a valid login token is needed",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from err
+
+
+LoggedIn = Annotated[Identity, Depends(_logged_in)]
+
+
+def _editor(identity: LoggedIn) -> Identity:
+    if identity.role is not Role.EDITOR:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only editors can change documents")
+    return identity
+
+
+Editor = Annotated[Identity, Depends(_editor)]

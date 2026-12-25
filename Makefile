@@ -1,4 +1,4 @@
-.PHONY: install test lint fmt typecheck audit test-integration up down
+.PHONY: install test lint fmt typecheck audit test-integration up down run
 
 # Every answer model's library, for development. A client needs only `uv sync --extra claude`.
 install:
@@ -13,6 +13,10 @@ up:
 
 down:
 	docker compose down
+
+# The API, for this machine only. The access log is off because addresses hold document names.
+run:
+	uv run uvicorn --factory docmind.api.app:create_app --port 8000 --no-access-log
 
 # Real models and a real Qdrant, so run `make up` first.
 # Downloads about 70 MB to data/models the first time.

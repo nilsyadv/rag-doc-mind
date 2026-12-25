@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+# An empty list is rejected as a likely mistake. Use None for everyone.
+Users = Annotated[tuple[Name, ...], Field(min_length=1)]
 
 
 class _Value(BaseModel):
@@ -15,8 +17,8 @@ class DocumentInfo(_Value):
     """What the uploader says about a document."""
 
     client: Name
-    # None means everyone in the client. An empty list is rejected as a likely mistake.
-    allowed_users: Annotated[tuple[Name, ...], Field(min_length=1)] | None = None
+    # None means everyone in the client.
+    allowed_users: Users | None = None
     doc_type: Name | None = None
     tags: tuple[Name, ...] = ()
 

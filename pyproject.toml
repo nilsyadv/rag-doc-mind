@@ -5,16 +5,20 @@ description = "PDF question answering with citations"
 requires-python = "==3.12.*"
 # Runtime dependencies are added with the step that first needs them.
 dependencies = [
+    "fastapi>=0.115",
     "fastembed>=0.10",
     "langchain-core>=1.0",
     "langchain-qdrant>=1.0",
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
+    "pyjwt>=2.9",
     "pymupdf>=1.24",
     "python-docx>=1.1",
+    "python-multipart>=0.0.18",
     "structlog>=24.1",
     # fastembed, planned for embeddings, needs a version below 1.0.
     "tokenizers>=0.20,<1.0",
+    "uvicorn>=0.30",
 ]
 
 # Answer models. Install only the ones in use: `uv sync --extra claude`.
@@ -29,6 +33,7 @@ docmind = "docmind.cli:main"
 
 [dependency-groups]
 dev = [
+  "httpx>=0.27",
   "mypy>=1.11",
   "pip-audit>=2.7",
   "pytest>=8",
