@@ -1,11 +1,12 @@
 import itertools
+from typing import Any
 
 import pytest
+from langchain_core.documents import Document
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
 
-from docmind.domain import Chunk, LoadedDocument, Section
 from docmind.errors import IngestionError
 from docmind.ingestion.chunker import Chunker, load_token_counter
 
@@ -19,99 +20,138 @@ def sentences(count: int, words: int, prefix: str = "w") -> list[str]:
     return [" ".join(f"{prefix}{s}x{w}" for w in range(words)) + "." for s in range(count)]
 
 
-def split(*sections: Section, size: int = 50, overlap: int = 20) -> list[Chunk]:
-    document = LoadedDocument("notes.pdf", "hash", sections)
-    return Chunker(count_words, size, overlap).split(document)
+def loaded(text: str, source: str = "notes.pdf", **metadata: Any) -> Document:
+    return Document(text, metadata={"source": source, "content_hash": "hash", **metadata})
 
 
-def shared_words(first: Chunk, second: Chunk) -> int:
-    return len(set(first.text.split()) & set(second.text.split()))
+def split(*documents: Document, size: int = 50, overlap: int = 20) -> list[Document]:
+    chunker = Chunker(count_words, size, overlap, heading_room=100)
+    return chunker.transform_documents(documents)
+
+
+def shared_words(first: Document, second: Document) -> int:
+    return len(set(first.page_content.split()) & set(second.page_content.split()))
+
+
+def page_range(chunk: Document) -> tuple[int, int]:
+    return chunk.metadata["page_start"], chunk.metadata["page_end"]
 
 
 @pytest.mark.parametrize("words_per_sentence", [3, 7, 10, 25, 60, 500])
 @pytest.mark.parametrize("separator", [" ", "\n\n"])
 def test_chunks_fit_overlap_and_lose_nothing(words_per_sentence: int, separator: str) -> None:
     text = separator.join(sentences(20, words_per_sentence))
-    chunks = split(Section(text))
+    chunks = split(loaded(text))
 
     assert len(chunks) > 1
-    assert all(count_words(chunk.text) <= 50 for chunk in chunks)
+    assert all(count_words(chunk.page_content) <= 50 for chunk in chunks)
     assert all(1 <= shared_words(a, b) <= 10 for a, b in itertools.pairwise(chunks))
-    assert {w for chunk in chunks for w in chunk.text.split()} == set(text.split())
-    assert all(chunk.text in text for chunk in chunks)
+    assert {w for chunk in chunks for w in chunk.page_content.split()} == set(text.split())
+    assert all(chunk.page_content in text for chunk in chunks)
 
 
 def test_whole_sentences_are_kept_when_they_fit() -> None:
     parts = sentences(12, 10)
-    chunks = split(Section(" ".join(parts)))
-    assert chunks[0].text == " ".join(parts[0:5])
-    assert chunks[1].text == " ".join(parts[4:9])
+    chunks = split(loaded(" ".join(parts)))
+    assert chunks[0].page_content == " ".join(parts[0:5])
+    assert chunks[1].page_content == " ".join(parts[4:9])
 
 
 def test_overlap_can_be_turned_off() -> None:
-    chunks = split(Section(" ".join(sentences(12, 10))), overlap=0)
+    chunks = split(loaded(" ".join(sentences(12, 10))), overlap=0)
     assert all(shared_words(a, b) == 0 for a, b in itertools.pairwise(chunks))
 
 
 def test_text_without_spaces_is_still_cut_and_overlapped() -> None:
     text = "".join(chr(0x4E00 + i) for i in range(300))
-    chunks = Chunker(len, 50, 20).split(LoadedDocument("a", "h", (Section(text),)))
-    assert all(len(chunk.text) <= 50 for chunk in chunks)
-    assert all(set(a.text) & set(b.text) for a, b in itertools.pairwise(chunks))
-    assert {c for chunk in chunks for c in chunk.text} == set(text)
+    chunks = Chunker(len, 50, 20, heading_room=0).transform_documents([loaded(text)])
+    assert all(len(chunk.page_content) <= 50 for chunk in chunks)
+    assert all(set(a.page_content) & set(b.page_content) for a, b in itertools.pairwise(chunks))
+    assert {c for chunk in chunks for c in chunk.page_content} == set(text)
 
 
 def test_long_table_is_cut_between_rows() -> None:
     rows = [f"name{i} | value{i} | unit{i}" for i in range(40)]
-    chunks = split(Section("\n".join(rows)))
+    chunks = split(loaded("\n".join(rows)))
     assert len(chunks) > 1
-    assert all(line in rows for chunk in chunks for line in chunk.text.splitlines())
+    assert all(line in rows for chunk in chunks for line in chunk.page_content.splitlines())
 
 
 def test_pdf_chunk_crosses_pages_and_records_the_range() -> None:
     first, second = sentences(1, 20, "a")[0], sentences(1, 20, "b")[0]
-    chunks = split(Section(first, page=3), Section(second, page=5))
-    assert [(c.page_start, c.page_end) for c in chunks] == [(3, 5)]
+    chunks = split(loaded(first, page=3), loaded(second, page=5))
+    assert [page_range(c) for c in chunks] == [(3, 5)]
 
 
 def test_pdf_page_numbers_follow_the_text() -> None:
-    pages = [Section(" ".join(sentences(10, 10, f"p{n}q")), page=n) for n in (1, 2, 3)]
+    pages = [loaded(" ".join(sentences(10, 10, f"p{n}q")), page=n) for n in (1, 2, 3)]
     for chunk in split(*pages):
-        found = {int(word[1]) for word in chunk.text.split()}
-        assert (chunk.page_start, chunk.page_end) == (min(found), max(found))
+        found = {int(word[1]) for word in chunk.page_content.split()}
+        assert page_range(chunk) == (min(found), max(found))
 
 
 def test_docx_chunks_never_cross_a_heading() -> None:
-    chunks = split(Section("One\n\nalpha.", heading="One"), Section("Two\n\nbeta.", heading="Two"))
-    assert [(c.heading, c.text) for c in chunks] == [
+    chunks = split(loaded("One\n\nalpha.", heading="One"), loaded("Two\n\nbeta.", heading="Two"))
+    assert [(c.metadata["heading"], c.page_content) for c in chunks] == [
         ("One", "One\n\nalpha."),
         ("Two", "Two\n\nbeta."),
     ]
-    assert [c.page_start for c in chunks] == [None, None]
+    assert not any("page_start" in c.metadata for c in chunks)
 
 
 def test_lone_headings_join_the_text_below() -> None:
     chunks = split(
-        Section("Chapter 1", heading="Chapter 1"),
-        Section("Averages\n\nMean.", heading="Averages"),
-        Section("Appendix", heading="Appendix"),
+        loaded("Chapter 1", heading="Chapter 1"),
+        loaded("Averages\n\nMean.", heading="Averages"),
+        loaded("Appendix", heading="Appendix"),
     )
-    assert [(c.heading, c.text) for c in chunks] == [
+    assert [(c.metadata["heading"], c.page_content) for c in chunks] == [
         ("Averages", "Chapter 1\n\nAverages\n\nMean."),
         ("Appendix", "Appendix"),
     ]
 
 
+def test_heading_is_repeated_in_every_chunk_below_it() -> None:
+    text = "Refunds\n\n" + " ".join(sentences(12, 10))
+    chunks = split(loaded(text, heading="Refunds"))
+    assert len(chunks) > 1
+    assert all(c.page_content.startswith("Refunds\n\n") for c in chunks)
+    assert all(c.page_content.count("Refunds") == 1 for c in chunks)
+
+
+@pytest.mark.parametrize(("room", "start"), [(6, "Refund\n\n"), (0, "w")])
+def test_long_heading_is_cut_to_the_room_left(room: int, start: str) -> None:
+    text = "Refund policy\n\n" + " ".join(sentences(12, 10))
+    chunker = Chunker(count_words, 50, 20, heading_room=room)
+    chunks = chunker.transform_documents([loaded(text, heading="Refund policy")])
+    assert all(c.page_content.startswith(start) for c in chunks[1:])
+
+
+def test_files_are_kept_apart() -> None:
+    chunks = split(
+        loaded("One.", page=1),
+        loaded("Two.", source="other.pdf", page=1),
+        loaded("Lone", source="a.docx", heading="Lone"),
+        loaded("Three.", source="b.docx"),
+    )
+    assert [(c.metadata["source"], c.metadata["chunk_index"], c.page_content) for c in chunks] == [
+        ("notes.pdf", 0, "One."),
+        ("other.pdf", 0, "Two."),
+        ("a.docx", 0, "Lone"),
+        ("b.docx", 0, "Three."),
+    ]
+
+
 def test_index_and_ids_are_stable_and_unique() -> None:
-    section = Section(" ".join(sentences(30, 10)))
+    section = loaded(" ".join(sentences(30, 10)))
     first, again = split(section), split(section)
     assert first == again
-    assert [c.index for c in first] == list(range(len(first)))
+    assert [c.metadata["chunk_index"] for c in first] == list(range(len(first)))
     assert len({c.id for c in first}) == len(first)
 
 
 def test_new_settings_give_new_ids() -> None:
-    section = Section(" ".join(sentences(30, 10)))
+    section = loaded(" ".join(sentences(30, 10)))
     small = {c.id for c in split(section, size=50)}
     assert small.isdisjoint(c.id for c in split(section, size=80))
 
