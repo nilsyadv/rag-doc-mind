@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "PDF question answering with citations"
 requires-python = "==3.12.*"
 # Runtime dependencies are added with the step that first needs them.
-dependencies = []
+dependencies = [
+    "pydantic>=2.8",
+    "pydantic-settings>=2.4",
+    "structlog>=24.1",
+]
 
 [dependency-groups]
 dev = [

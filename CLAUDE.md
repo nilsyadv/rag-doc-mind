@@ -31,7 +31,7 @@ ask: hybrid search top 20 -> cross-encoder rerank -> drop below `min_relevance` 
 
 ```
 src/docmind/
-  config.py  domain.py  errors.py  logging.py
+  config.py  domain.py  errors.py  logging.py  utils.py
   embeddings.py            fastembed dense wrapper
   index.py                 VectorIndex port + QdrantIndex adapter
   rag.py                   RagService + build_service wiring
