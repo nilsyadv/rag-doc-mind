@@ -1,6 +1,6 @@
 """Plain data types shared across stages. Values are checked when they are created."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
@@ -38,3 +38,35 @@ class SearchFilter(_Value):
     # Both ends are included.
     uploaded_from: AwareDatetime | None = None
     uploaded_to: AwareDatetime | None = None
+
+
+Confidence = Literal["high", "medium", "low"]
+
+
+# What the answer model returns, before any check. Its rules are in prompts/answer.md.
+# Not a docstring, because LangChain would send that to the model.
+class ModelAnswer(BaseModel):
+    found: bool
+    answer: str
+    confidence: Confidence
+    citations: list[int]
+
+
+class Citation(_Value):
+    # The number used in the answer's text, such as [1].
+    number: int
+    source: str
+    # Shown to people, such as `report.pdf, pages 2-3`.
+    place: str
+
+
+class Answer(_Value):
+    """A checked answer. When found, it has text and at least one citation."""
+
+    found: bool
+    text: str = ""
+    confidence: Confidence | None = None
+    citations: tuple[Citation, ...] = ()
+
+
+NOT_FOUND = Answer(found=False)

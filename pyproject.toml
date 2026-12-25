@@ -17,6 +17,13 @@ dependencies = [
     "tokenizers>=0.20,<1.0",
 ]
 
+# Answer models. Install only the ones in use: `uv sync --extra claude`.
+[project.optional-dependencies]
+claude = ["langchain-anthropic>=1.0"]
+gemini = ["langchain-google-genai>=3.0"]
+grok = ["langchain-xai>=1.0"]
+deepseek = ["langchain-deepseek>=1.0"]
+
 [project.scripts]
 docmind = "docmind.cli:main"
 

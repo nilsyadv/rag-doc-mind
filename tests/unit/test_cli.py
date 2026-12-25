@@ -6,7 +6,7 @@ from langchain_core.documents import Document
 
 from docmind import cli
 from docmind.cli import main
-from docmind.domain import Access, DocumentInfo, SearchFilter
+from docmind.domain import NOT_FOUND, Access, Answer, Citation, DocumentInfo, SearchFilter
 from docmind.errors import IngestionError, StorageError
 from docmind.ingestion.pipeline import Outcome
 
@@ -193,3 +193,38 @@ def test_search_needs_to_know_who_is_asking(retriever: FakeRetriever, who: list[
     with pytest.raises(SystemExit):
         main(["search", "why?", *who])
     assert retriever.calls == []
+
+
+class FakeService:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Access, SearchFilter]] = []
+        self.reply = NOT_FOUND
+
+    def ask(self, question: str, access: Access, where: SearchFilter) -> Answer:
+        self.calls.append((question, access, where))
+        return self.reply
+
+
+@pytest.fixture
+def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
+    fake = FakeService()
+    monkeypatch.setattr(cli, "build_service", lambda _settings: fake)
+    return fake
+
+
+def test_ask_prints_the_answer_and_its_sources(
+    service: FakeService, capsys: pytest.CaptureFixture[str]
+) -> None:
+    citation = Citation(number=2, source="a.pdf", place="a.pdf, page 4")
+    service.reply = Answer(found=True, text="Yes. [2]", confidence="high", citations=(citation,))
+    assert main(["ask", "why?", "--client", "acme", "--user", "asha", "--tag", "hr"]) == 0
+    assert capsys.readouterr().out == "Yes. [2]\n\nSources\n[2] a.pdf, page 4\n"
+    asha = Access(client="acme", user="asha")
+    assert service.calls == [("why?", asha, SearchFilter(tags=("hr",)))]
+
+
+def test_ask_says_when_there_is_no_answer(
+    service: FakeService, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["ask", "why?", "--client", "acme", "--user", "asha"]) == 0
+    assert capsys.readouterr().out == "not found in your documents\n"
