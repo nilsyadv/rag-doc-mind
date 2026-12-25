@@ -2,10 +2,11 @@ import io
 from pathlib import Path
 
 import pytest
+from langchain_core.documents import Document
 
 from docmind import cli
 from docmind.cli import main
-from docmind.domain import DocumentInfo
+from docmind.domain import Access, DocumentInfo, SearchFilter
 from docmind.errors import IngestionError, StorageError
 from docmind.ingestion.pipeline import Outcome
 
@@ -133,3 +134,62 @@ def test_wrong_options_are_rejected(pipeline: FakePipeline, arguments: list[str]
         main(["ingest", *arguments])
     assert stopped.value.code == 2
     assert pipeline.calls == []
+
+
+class FakeRetriever:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Access, SearchFilter]] = []
+        self.found: list[Document] = []
+
+    def search(self, question: str, access: Access, where: SearchFilter) -> list[Document]:
+        self.calls.append((question, access, where))
+        return self.found
+
+
+@pytest.fixture
+def retriever(monkeypatch: pytest.MonkeyPatch) -> FakeRetriever:
+    fake = FakeRetriever()
+    monkeypatch.setattr(cli, "open_retriever", lambda _settings: fake)
+    return fake
+
+
+def test_search_passes_who_is_asking_and_the_filters(retriever: FakeRetriever) -> None:
+    options = ["--source", "a.pdf", "--type", "policy", "--tag", "hr", "--tag", "tax"]
+    assert main(["search", "why?", "--client", "acme", "--user", "asha", *options]) == 0
+    where = SearchFilter(source="a.pdf", doc_type="policy", tags=("hr", "tax"))
+    assert retriever.calls == [("why?", Access(client="acme", user="asha"), where)]
+
+
+def test_search_shows_relevance_and_place(
+    retriever: FakeRetriever, capsys: pytest.CaptureFixture[str]
+) -> None:
+    places = [
+        {"source": "a.pdf", "page_start": 2, "page_end": 3},
+        {"source": "b.pdf", "page_start": 4, "page_end": 4},
+        {"source": "c.docx", "heading": "Refunds"},
+        {"source": "note"},
+    ]
+    retriever.found = [Document("Some\ntext", metadata={**p, "relevance": 0.5}) for p in places]
+    main(["search", "why?", "--client", "acme", "--user", "asha"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[::2] == [
+        "0.50000  a.pdf, pages 2-3",
+        "0.50000  b.pdf, page 4",
+        "0.50000  c.docx, Refunds",
+        "0.50000  note",
+    ]
+    assert lines[1].strip() == "Some text"
+
+
+def test_search_says_when_nothing_is_relevant(
+    retriever: FakeRetriever, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["search", "why?", "--client", "acme", "--user", "asha"]) == 0
+    assert capsys.readouterr().out == "nothing relevant found\n"
+
+
+@pytest.mark.parametrize("who", [["--client", "acme"], ["--client", "acme", "--user", " "]])
+def test_search_needs_to_know_who_is_asking(retriever: FakeRetriever, who: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["search", "why?", *who])
+    assert retriever.calls == []

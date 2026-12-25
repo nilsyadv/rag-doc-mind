@@ -91,3 +91,9 @@ def test_ingest_command_saves_once(
     asha, ravi = Access(client="initech", user="asha"), Access(client="initech", user="ravi")
     assert store.search(question, asha, limit=1)[0].metadata["source"] == "2025/leave.txt"
     assert store.search(question, ravi, limit=1) == []
+
+    search = ["search", question, "--client", "initech", "--user"]
+    assert main([*search, "asha"]) == 0
+    assert "2025/leave.txt" in capsys.readouterr().out
+    assert main([*search, "ravi"]) == 0
+    assert capsys.readouterr().out == "nothing relevant found\n"
