@@ -10,6 +10,8 @@ dependencies = [
     "pymupdf>=1.24",
     "python-docx>=1.1",
     "structlog>=24.1",
+    # fastembed, planned for embeddings, needs a version below 1.0.
+    "tokenizers>=0.20,<1.0",
 ]
 
 [dependency-groups]
