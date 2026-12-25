@@ -7,7 +7,7 @@ Stack: Python 3.12, LangChain (core, qdrant; every stage passes its `Document`),
 ## Commands
 
 ```
-make install     # uv sync
+make install     # uv sync with every answer model's library (a client needs only its own: --extra claude)
 make up          # start Qdrant (docker compose)
 make test        # unit tests (no network, no models: all fakes)
 make test-integration  # real models and real Qdrant (run `make up` first)
@@ -19,7 +19,7 @@ make run         # API on :8000
 uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type T] [--tag T]...
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
 uv run docmind search "question" --client NAME --user NAME [--source FILE] [--type T] [--tag T]...
-uv run docmind ask "question"   # not built yet
+uv run docmind ask "question" --client NAME --user NAME   # same filters; sends chunks to the answer model
 ```
 
 Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single process only).

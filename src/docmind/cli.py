@@ -7,7 +7,6 @@ from functools import partial
 from pathlib import Path
 from textwrap import shorten
 
-from langchain_core.documents import Document
 from pydantic import ValidationError
 
 from docmind.config import Settings, get_settings
@@ -16,7 +15,9 @@ from docmind.errors import DocMindError, IngestionError
 from docmind.ingestion.loader import SUPPORTED_TYPES
 from docmind.ingestion.pipeline import IngestPipeline, Outcome, open_pipeline
 from docmind.logging import configure_logging
+from docmind.rag import build_service
 from docmind.retrieval.retriever import open_retriever
+from docmind.utils import place_of
 
 STDIN = "-"
 _PREVIEW_CHARS = 300
@@ -28,7 +29,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
-        run = _prepare_search(args) if args.command == "search" else _prepare_ingest(args)
+        run = _PREPARE[args.command](args)
     except ValidationError:
         parser.error("names, types and tags must not be blank")
     except ValueError as err:
@@ -60,13 +61,12 @@ def _prepare_ingest(args: argparse.Namespace) -> Command:
 
 
 def _prepare_search(args: argparse.Namespace) -> Command:
-    access = Access(client=args.client, user=args.user)
-    where = SearchFilter(source=args.source, doc_type=args.type, tags=args.tag)
+    access, where = _who_and_where(args)
 
     def run(settings: Settings) -> int:
         chunks = open_retriever(settings).search(args.question, access, where)
         for chunk in chunks:
-            print(f"{chunk.metadata['relevance']:.5f}  {_place(chunk)}")
+            print(f"{chunk.metadata['relevance']:.5f}  {place_of(chunk.metadata)}")
             print(f"        {shorten(chunk.page_content, _PREVIEW_CHARS, placeholder=' ...')}")
         if not chunks:
             print("nothing relevant found")
@@ -75,13 +75,28 @@ def _prepare_search(args: argparse.Namespace) -> Command:
     return run
 
 
-def _place(chunk: Document) -> str:
-    """Where to find the chunk, such as `report.pdf, pages 2-3`."""
-    source, heading = chunk.metadata["source"], chunk.metadata.get("heading")
-    first, last = chunk.metadata.get("page_start"), chunk.metadata.get("page_end")
-    if first is not None:
-        return f"{source}, page {first}" if first == last else f"{source}, pages {first}-{last}"
-    return f"{source}, {heading}" if heading else str(source)
+def _prepare_ask(args: argparse.Namespace) -> Command:
+    access, where = _who_and_where(args)
+
+    def run(settings: Settings) -> int:
+        answer = build_service(settings).ask(args.question, access, where)
+        if not answer.found:
+            print("not found in your documents")
+            return 0
+        print(f"{answer.text}\n\nSources")
+        for citation in answer.citations:
+            print(f"[{citation.number}] {citation.place}")
+        return 0
+
+    return run
+
+
+def _who_and_where(args: argparse.Namespace) -> tuple[Access, SearchFilter]:
+    access = Access(client=args.client, user=args.user)
+    return access, SearchFilter(source=args.source, doc_type=args.type, tags=args.tag)
+
+
+_PREPARE = {"ingest": _prepare_ingest, "search": _prepare_search, "ask": _prepare_ask}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -99,13 +114,20 @@ def _parser() -> argparse.ArgumentParser:
     ingest.add_argument("--tag", action="append", default=[], help="repeat for more")
     ingest.add_argument("--name", help="name of pasted text, shown in citations")
 
-    search = commands.add_parser("search", help="show the parts of documents that match a question")
-    search.add_argument("question")
-    search.add_argument("--client", required=True, help="whose documents to search")
-    search.add_argument("--user", required=True, help="who is asking")
-    search.add_argument("--source", help="only this document")
-    search.add_argument("--type", help="only this document type")
-    search.add_argument("--tag", action="append", default=[], help="repeat to allow any of several")
+    questions = {
+        "search": "show the parts of documents that match a question",
+        "ask": "answer a question, with sources",
+    }
+    for name, purpose in questions.items():
+        command = commands.add_parser(name, help=purpose)
+        command.add_argument("question")
+        command.add_argument("--client", required=True, help="whose documents to search")
+        command.add_argument("--user", required=True, help="who is asking")
+        command.add_argument("--source", help="only this document")
+        command.add_argument("--type", help="only this document type")
+        command.add_argument(
+            "--tag", action="append", default=[], help="repeat to allow any of several"
+        )
     return parser
 
 

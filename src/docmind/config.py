@@ -14,6 +14,15 @@ from docmind.errors import ConfigError
 _MARKER_TOKENS = 2
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+LlmProvider = Literal["claude", "gemini", "grok", "deepseek"]
+
+_DEFAULT_CLAUDE_MODEL = "claude-opus-5-6"
+_KEY_FIELDS: dict[LlmProvider, str] = {
+    "claude": "anthropic_api_key",
+    "gemini": "google_api_key",
+    "grok": "xai_api_key",
+    "deepseek": "deepseek_api_key",
+}
 
 
 class Settings(BaseSettings):
@@ -32,8 +41,16 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     data_dir: Path = Path("data")
 
-    # Unprefixed because it is the name the Anthropic SDK and tools already use.
+    # The answer model. Changing it needs no re-indexing.
+    llm_provider: LlmProvider = "claude"
+    # Only Claude has a default. Other providers need a model name.
+    llm_model: str | None = None
+
+    # Unprefixed because these are the names the providers' own tools already use.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    google_api_key: SecretStr | None = Field(default=None, validation_alias="GOOGLE_API_KEY")
+    xai_api_key: SecretStr | None = Field(default=None, validation_alias="XAI_API_KEY")
+    deepseek_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPSEEK_API_KEY")
 
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr | None = None
@@ -58,6 +75,20 @@ class Settings(BaseSettings):
     # one worded differently from the question almost as low as a wrong one, so a higher
     # value hides answers. Not yet tuned on real questions.
     min_relevance: float = Field(default=0.00002, ge=0, le=1)
+
+    @property
+    def llm_model_name(self) -> str | None:
+        default = _DEFAULT_CLAUDE_MODEL if self.llm_provider == "claude" else None
+        return self.llm_model or default
+
+    @property
+    def llm_api_key_name(self) -> str:
+        return _KEY_FIELDS[self.llm_provider].upper()
+
+    @property
+    def llm_api_key(self) -> SecretStr | None:
+        key: SecretStr | None = getattr(self, _KEY_FIELDS[self.llm_provider])
+        return key
 
     @property
     def models_dir(self) -> Path:

@@ -2,8 +2,9 @@
 
 import hashlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 
 def sha256_file(path: Path) -> str:
@@ -21,3 +22,12 @@ class Stopwatch:
 
     def elapsed_ms(self) -> int:
         return round((self._clock() - self._started) * 1000)
+
+
+def place_of(metadata: Mapping[str, Any]) -> str:
+    """Where a chunk is, for people to find it, such as `report.pdf, pages 2-3`."""
+    source, heading = metadata["source"], metadata.get("heading")
+    first, last = metadata.get("page_start"), metadata.get("page_end")
+    if first is not None:
+        return f"{source}, page {first}" if first == last else f"{source}, pages {first}-{last}"
+    return f"{source}, {heading}" if heading else str(source)

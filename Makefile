@@ -1,7 +1,8 @@
 .PHONY: install test lint fmt typecheck audit test-integration up down
 
+# Every answer model's library, for development. A client needs only `uv sync --extra claude`.
 install:
-	uv sync
+	uv sync --all-extras
 
 test:
 	uv run pytest -q tests/unit
