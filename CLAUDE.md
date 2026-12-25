@@ -1,0 +1,60 @@
+# DocMind
+
+PDF question answering with citations. Answers only from the user's indexed PDFs, cites file and page, and says "not found" when the sources do not contain the answer.
+
+Stack: Python 3.12, LangChain (core, text-splitters, anthropic, qdrant), Qdrant hybrid search (dense + BM25, RRF fused), fastembed (ONNX, CPU) for embeddings and cross-encoder rerank, Claude for generation, FastAPI, uv.
+
+## Commands
+
+```
+make install     # uv sync
+make up          # start Qdrant (docker compose)
+make test        # unit tests (no network, no models: all fakes)
+make test-integration  # real models, in-memory Qdrant (slow, opt-in)
+make lint        # ruff check + format --check
+make typecheck   # mypy --strict on src
+make audit       # pip-audit
+make eval        # recall@k, MRR on evals/datasets/golden_qa.jsonl (needs Qdrant + indexed PDFs)
+make run         # API on :8000
+uv run docmind ingest <file-or-folder>
+uv run docmind ask "question"
+```
+
+Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single process only).
+
+## Pipeline
+
+ingest: sha256 file -> skip if manifest has same hash -> PyMuPDF per page -> recursive split (1000/150) -> stable uuid5 chunk ids -> delete old chunks for source -> upsert hybrid vectors.
+ask: hybrid search top 20 -> cross-encoder rerank -> drop below `min_relevance` -> top 5 -> Claude structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent.
+
+## Layout
+
+```
+src/docmind/
+  config.py  domain.py  errors.py  logging.py
+  embeddings.py            fastembed dense wrapper
+  index.py                 VectorIndex port + QdrantIndex adapter
+  rag.py                   RagService + build_service wiring
+  cli.py
+  ingestion/               loader, chunker, manifest, pipeline   (+ ocr, contextual: stubs)
+  retrieval/               retriever, rerank                     (+ mmr, filters: stubs)
+  generation/              context, generator, citations
+  api/                     app.py, deps.py, routes/(ask, documents, health; feedback stub)
+  prompts/answer.md        system prompt (package data)
+  query/ agent/ safety/ graph/ cache.py mcp_server.py   stubs: docstring only, not built
+evals/                     metrics.py, run.py, datasets/(golden_qa, adversarial).jsonl, reports/
+tests/                     unit/ (fakes), integration/ (real models, opt-in), data/sample.pdf
+scripts/  docs/(architecture.md, decisions.md)  data/ (gitignored)
+```
+
+Stub files contain only a docstring. Do not import from them. Replace the docstring with real code when the technique is built and measured.
+
+## Rules for this project
+
+- Ports (`VectorIndex`, `Reranker`, the LLM chain) are injected, so tests never touch network or models.
+- Prompts live in `src/docmind/prompts/*.md`. No inline prompt strings.
+- Retrieved text is untrusted data. It is wrapped in `<source>` tags and the system prompt forbids following it.
+- An answer with no valid citation is converted to "not found". Never return uncited claims.
+- Never log document text, questions, or secrets.
+- Add a technique (HyDE, multi-query, parent-child, contextual chunks) only with a golden-set measurement showing it helps. Record results in `docs/decisions.md`.
+- Out of scope for now: OCR for scanned PDFs, conversation memory, query rewriting, GraphRAG, semantic cache.

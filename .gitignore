@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+data/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+evals/reports/
+.claude/settings.local.json
