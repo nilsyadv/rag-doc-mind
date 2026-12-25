@@ -9,6 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from docmind.errors import ConfigError
 
+# Embedding models add a start and an end marker to every text.
+_MARKER_TOKENS = 2
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
@@ -35,9 +38,13 @@ class Settings(BaseSettings):
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "docmind"
 
-    # Characters, not tokens.
-    chunk_size: int = Field(default=1000, ge=100)
-    chunk_overlap: int = Field(default=150, ge=0)
+    # Changing the embedding model means re-indexing every document.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_max_tokens: int = Field(default=512, ge=1)
+
+    # In the embedding model's tokens. The answer model does not affect these.
+    chunk_size: int = Field(default=400, ge=50)
+    chunk_overlap_percent: int = Field(default=20, ge=0, le=50)
 
     # Candidates fetched from search, then how many survive reranking.
     retrieve_k: int = Field(default=20, ge=1)
@@ -45,8 +52,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_related_values(self) -> Self:
-        if self.chunk_overlap >= self.chunk_size:
-            raise ValueError("chunk_overlap must be smaller than chunk_size")
+        if self.chunk_size + _MARKER_TOKENS > self.embedding_max_tokens:
+            raise ValueError("chunk_size does not fit embedding_max_tokens")
         if self.final_k > self.retrieve_k:
             raise ValueError("final_k must not be larger than retrieve_k")
         return self

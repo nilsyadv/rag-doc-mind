@@ -10,16 +10,16 @@ REPO_ROOT = Path(__file__).parents[2]
 
 def test_defaults_match_documented_pipeline() -> None:
     settings = get_settings()
-    assert (settings.chunk_size, settings.chunk_overlap) == (1000, 150)
+    assert (settings.chunk_size, settings.chunk_overlap_percent) == (400, 20)
     assert (settings.retrieve_k, settings.final_k) == (20, 5)
     assert settings.anthropic_api_key is None
 
 
 def test_environment_overrides_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    Path(".env").write_text("DOCMIND_CHUNK_SIZE=500\nDOCMIND_FINAL_K=3\n")
-    monkeypatch.setenv("DOCMIND_CHUNK_SIZE", "800")
+    Path(".env").write_text("DOCMIND_CHUNK_SIZE=300\nDOCMIND_FINAL_K=3\n")
+    monkeypatch.setenv("DOCMIND_CHUNK_SIZE", "350")
     settings = get_settings()
-    assert settings.chunk_size == 800
+    assert settings.chunk_size == 350
     assert settings.final_k == 3
 
 
@@ -41,9 +41,10 @@ def test_api_key_is_read_but_never_printed(monkeypatch: pytest.MonkeyPatch) -> N
 @pytest.mark.parametrize(
     ("variables", "message"),
     [
-        ({"DOCMIND_CHUNK_SIZE": "200", "DOCMIND_CHUNK_OVERLAP": "200"}, "chunk_overlap"),
+        ({"DOCMIND_CHUNK_SIZE": "511"}, "embedding_max_tokens"),
+        ({"DOCMIND_CHUNK_OVERLAP_PERCENT": "51"}, "chunk_overlap_percent"),
         ({"DOCMIND_RETRIEVE_K": "4", "DOCMIND_FINAL_K": "5"}, "final_k"),
-        ({"DOCMIND_CHUNK_SIZE": "99"}, "chunk_size"),
+        ({"DOCMIND_CHUNK_SIZE": "49"}, "chunk_size"),
         ({"DOCMIND_RETRIEVE_K": "many"}, "retrieve_k"),
         ({"DOCMIND_LOG_LEVEL": "LOUD"}, "log_level"),
     ],

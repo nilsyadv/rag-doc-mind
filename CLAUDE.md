@@ -2,7 +2,7 @@
 
 Question answering with citations over PDF, DOCX and text files or pasted text. Answers only from the user's indexed documents, cites file and page (heading for DOCX, which has no fixed pages), and says "not found" when the sources do not contain the answer.
 
-Stack: Python 3.12, LangChain (core, text-splitters, anthropic, qdrant), Qdrant hybrid search (dense + BM25, RRF fused), fastembed (ONNX, CPU) for embeddings and cross-encoder rerank, Claude for generation, FastAPI, uv.
+Stack: Python 3.12, LangChain (core, qdrant), Qdrant hybrid search (dense + BM25, RRF fused), fastembed (ONNX, CPU) for embeddings and cross-encoder rerank, an answer model chosen by config (Claude, Gemini, Grok or DeepSeek), FastAPI, uv.
 
 ## Commands
 
@@ -24,8 +24,8 @@ Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single proc
 
 ## Pipeline
 
-ingest: sha256 file -> skip if manifest has same hash -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> recursive split (1000/150) -> stable uuid5 chunk ids -> delete old chunks for source -> upsert hybrid vectors.
-ask: hybrid search top 20 -> cross-encoder rerank -> drop below `min_relevance` -> top 5 -> Claude structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent.
+ingest: sha256 file -> skip if manifest has same hash -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading) -> stable uuid5 chunk ids -> delete old chunks for source -> upsert hybrid vectors.
+ask: hybrid search top 20 -> cross-encoder rerank -> drop below `min_relevance` -> top 5 -> answer model structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent.
 
 ## Layout
 

@@ -18,3 +18,17 @@ class LoadedDocument:
     source: str
     content_hash: str
     sections: tuple[Section, ...]
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """The unit that is embedded, searched and cited."""
+
+    id: str
+    text: str
+    source: str
+    # Position in the document, so search can fetch the chunks before and after a match.
+    index: int
+    heading: str | None = None
+    page_start: int | None = None
+    page_end: int | None = None
