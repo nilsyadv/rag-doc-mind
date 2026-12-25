@@ -66,7 +66,7 @@ class ChunkStore:
                 sparse_vector_name=_SPARSE_VECTOR,
             )
 
-    def save(self, chunks: Sequence[Document], info: DocumentInfo) -> None:
+    def save(self, chunks: Sequence[Document], info: DocumentInfo, version: str) -> None:
         """Store one document's chunks, replacing any earlier version of it."""
         sources = {chunk.metadata["source"] for chunk in chunks}
         if len(sources) != 1:
@@ -79,6 +79,8 @@ class ChunkStore:
             "uploaded_at": self._now().isoformat(),
             "doc_type": info.doc_type,
             "tags": list(info.tags),
+            "version": version,
+            "chunk_count": len(chunks),
         }
         stored = [
             Document(
@@ -95,6 +97,23 @@ class ChunkStore:
             self._delete(info.client, source, keep=new_ids)
         log.info("document_saved", client=info.client, source=source, chunks=len(stored))
 
+    def has_version(self, client: str, source: str, version: str) -> bool:
+        """True only if exactly this version is stored, with every chunk and nothing older."""
+        with _storage_errors(f"cannot check {source}"):
+            points, _ = self._client.scroll(
+                self._collection,
+                scroll_filter=_document(client, source, must=[_equals("version", version)]),
+                limit=1,
+            )
+            if not points or points[0].payload is None:
+                return False
+            expected = points[0].payload["metadata"]["chunk_count"]
+            others = _document(client, source, must_not=[_equals("version", version)])
+            return self._count(_document(client, source)) == expected and self._count(others) == 0
+
+    def _count(self, where: models.Filter) -> int:
+        return self._client.count(self._collection, count_filter=where, exact=True).count
+
     def delete(self, client: str, source: str) -> None:
         with _storage_errors(f"cannot delete {source}"):
             self._delete(client, source)
@@ -110,10 +129,7 @@ class ChunkStore:
             )
 
     def _delete(self, client: str, source: str, keep: models.HasIdCondition | None = None) -> None:
-        old = models.Filter(
-            must=[_equals("client", client), _equals("source", source)],
-            must_not=[keep] if keep else None,
-        )
+        old = _document(client, source, must_not=[keep] if keep else [])
         self._client.delete(self._collection, models.FilterSelector(filter=old))
 
     def _create_collection(self, vector_size: int) -> None:
@@ -140,6 +156,19 @@ def open_store(settings: Settings, dense: Embeddings, sparse: SparseEmbeddings) 
         timeout=_TIMEOUT_S,
     )
     return ChunkStore(client, settings.collection_name, dense, sparse)
+
+
+def _document(
+    client: str,
+    source: str,
+    must: Sequence[models.Condition] = (),
+    must_not: Sequence[models.Condition] = (),
+) -> models.Filter:
+    """One client's document, narrowed by any further conditions."""
+    return models.Filter(
+        must=[_equals("client", client), _equals("source", source), *must],
+        must_not=list(must_not),
+    )
 
 
 def _search_filter(access: Access, where: SearchFilter) -> models.Filter:

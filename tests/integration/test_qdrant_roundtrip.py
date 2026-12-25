@@ -8,6 +8,7 @@ import docx
 import pytest
 from qdrant_client import QdrantClient
 
+from docmind.cli import main
 from docmind.config import Settings
 from docmind.domain import Access, DocumentInfo, SearchFilter
 from docmind.embeddings import load_embeddings
@@ -44,10 +45,10 @@ def test_documents_are_found_only_by_people_with_access(
     )
 
     shared = DocumentInfo(client="acme", doc_type="policy", tags=("sales",))
-    store.save(chunker.transform_documents(load_file(tmp_path / "policy.docx")), shared)
+    store.save(chunker.transform_documents(load_file(tmp_path / "policy.docx")), shared, "v1")
     private = DocumentInfo(client="acme", allowed_users=("asha",))
     note = load_text("Error 4021 means the payment card expired.", "support note")
-    store.save(chunker.transform_documents(note), private)
+    store.save(chunker.transform_documents(note), private, "v1")
 
     asha, ravi = Access(client="acme", user="asha"), Access(client="acme", user="ravi")
     by_meaning = store.search("How long do I have to return something?", ravi, limit=5)
@@ -66,3 +67,27 @@ def test_filtered_fields_are_indexed(settings: Settings, store: ChunkStore) -> N
     schema = client.get_collection(settings.collection_name).payload_schema
     fields = ("client", "allowed_users", "source", "doc_type", "tags", "uploaded_at")
     assert set(schema) == {f"metadata.{name}" for name in fields}
+
+
+def test_ingest_command_saves_once(
+    settings: Settings,
+    store: ChunkStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("DOCMIND_DATA_DIR", str(settings.data_dir))
+    monkeypatch.setenv("DOCMIND_QDRANT_COLLECTION", settings.qdrant_collection)
+    (tmp_path / "2025").mkdir()
+    (tmp_path / "2025" / "leave.txt").write_text("Annual leave carries over up to five days.")
+    command = ["ingest", str(tmp_path), "--client", "initech", "--user", "asha", "--tag", "hr"]
+
+    assert main(command) == 0
+    assert capsys.readouterr().out == "saved      2025/leave.txt\n"
+    assert main(command) == 0
+    assert capsys.readouterr().out == "unchanged  2025/leave.txt\n"
+
+    question = "how many holidays can I carry over"
+    asha, ravi = Access(client="initech", user="asha"), Access(client="initech", user="ravi")
+    assert store.search(question, asha, limit=1)[0].metadata["source"] == "2025/leave.txt"
+    assert store.search(question, ravi, limit=1) == []

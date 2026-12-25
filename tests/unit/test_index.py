@@ -2,10 +2,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fakes import FakeSparse
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
-from langchain_qdrant import SparseVector
-from langchain_qdrant.sparse_embeddings import SparseEmbeddings
 from pydantic import ValidationError
 from qdrant_client import QdrantClient
 
@@ -19,15 +18,6 @@ pytestmark = pytest.mark.filterwarnings("ignore:Payload indexes have no effect")
 ASHA = Access(client="acme", user="asha")
 RAVI = Access(client="acme", user="ravi")
 START = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-class FakeSparse(SparseEmbeddings):
-    def embed_documents(self, texts: list[str]) -> list[SparseVector]:
-        return [self.embed_query(text) for text in texts]
-
-    def embed_query(self, text: str) -> SparseVector:
-        ids = sorted({int.from_bytes(w.encode()[:3], "big") for w in text.lower().split()})
-        return SparseVector(indices=ids, values=[1.0] * len(ids))
 
 
 class Clock:
@@ -66,7 +56,7 @@ def found(store: ChunkStore, access: Access = ASHA, where: SearchFilter | None =
 
 def test_saved_chunk_keeps_its_details(store: ChunkStore) -> None:
     info = DocumentInfo(client="acme", doc_type="policy", tags=("hr", "leave"))
-    store.save(chunks("text"), info)
+    store.save(chunks("text"), info, "v1")
     metadata = store.search("text", ASHA, limit=1)[0].metadata
     expected = {
         "source": "report.pdf",
@@ -76,28 +66,30 @@ def test_saved_chunk_keeps_its_details(store: ChunkStore) -> None:
         "uploaded_at": "2026-01-01T00:00:00+00:00",
         "doc_type": "policy",
         "tags": ["hr", "leave"],
+        "version": "v1",
+        "chunk_count": 1,
     }
     assert expected.items() <= metadata.items()
 
 
 def test_new_version_replaces_only_that_document(store: ChunkStore) -> None:
     info = DocumentInfo(client="acme")
-    store.save(chunks("old one", "shared", "old two"), info)
-    store.save(chunks("other", source="other.pdf"), info)
-    store.save(chunks("new", "shared"), info)
+    store.save(chunks("old one", "shared", "old two"), info, "v1")
+    store.save(chunks("other", source="other.pdf"), info, "v1")
+    store.save(chunks("new", "shared"), info, "v1")
     assert found(store) == {"new", "shared", "other"}
 
 
 def test_saving_twice_makes_no_duplicates(store: ChunkStore, qdrant: QdrantClient) -> None:
     for _ in range(2):
-        store.save(chunks("one", "two"), DocumentInfo(client="acme"))
+        store.save(chunks("one", "two"), DocumentInfo(client="acme"), "v1")
     assert qdrant.count("test").count == 2
 
 
 def test_failed_save_keeps_the_old_version(
     store: ChunkStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.save(chunks("old"), DocumentInfo(client="acme"))
+    store.save(chunks("old"), DocumentInfo(client="acme"), "v1")
 
     def fail(*_: object, **__: object) -> None:
         raise RuntimeError("embedding failed")
@@ -105,15 +97,15 @@ def test_failed_save_keeps_the_old_version(
     with monkeypatch.context() as patch:
         patch.setattr(FakeSparse, "embed_documents", fail)
         with pytest.raises(RuntimeError):
-            store.save(chunks("new"), DocumentInfo(client="acme"))
+            store.save(chunks("new"), DocumentInfo(client="acme"), "v1")
     assert found(store) == {"old"}
 
 
 def test_clients_with_the_same_file_stay_separate(store: ChunkStore) -> None:
     globex = Access(client="globex", user="asha")
     for client in ("acme", "globex"):
-        store.save(chunks("same text"), DocumentInfo(client=client))
-    store.save(chunks("acme update"), DocumentInfo(client="acme"))
+        store.save(chunks("same text"), DocumentInfo(client=client), "v1")
+    store.save(chunks("acme update"), DocumentInfo(client="acme"), "v1")
     assert found(store, ASHA) == {"acme update"}
     assert found(store, globex) == {"same text"}
 
@@ -123,31 +115,54 @@ def test_clients_with_the_same_file_stay_separate(store: ChunkStore) -> None:
 
 
 def test_only_allowed_users_find_a_document(store: ChunkStore) -> None:
-    store.save(chunks("private"), DocumentInfo(client="acme", allowed_users=("asha",)))
-    store.save(chunks("open", source="open.pdf"), DocumentInfo(client="acme"))
+    store.save(chunks("private"), DocumentInfo(client="acme", allowed_users=("asha",)), "v1")
+    store.save(chunks("open", source="open.pdf"), DocumentInfo(client="acme"), "v1")
     assert found(store, ASHA) == {"private", "open"}
     assert found(store, RAVI) == {"open"}
 
 
 def test_saving_again_can_remove_a_users_access(store: ChunkStore) -> None:
-    store.save(chunks("text"), DocumentInfo(client="acme"))
-    store.save(chunks("text"), DocumentInfo(client="acme", allowed_users=("asha",)))
+    store.save(chunks("text"), DocumentInfo(client="acme"), "v1")
+    store.save(chunks("text"), DocumentInfo(client="acme", allowed_users=("asha",)), "v1")
     assert found(store, RAVI) == set()
 
 
 def test_access_is_applied_before_the_limit(store: ChunkStore) -> None:
     hidden = [f"secret {i}" for i in range(30)]
-    store.save(chunks(*hidden), DocumentInfo(client="acme", allowed_users=("asha",)))
-    store.save(chunks("open", source="open.pdf"), DocumentInfo(client="acme"))
+    store.save(chunks(*hidden), DocumentInfo(client="acme", allowed_users=("asha",)), "v1")
+    store.save(chunks("open", source="open.pdf"), DocumentInfo(client="acme"), "v1")
     assert [d.page_content for d in store.search("secret 1", RAVI, limit=1)] == ["open"]
 
 
 def test_chunk_without_access_details_is_hidden(store: ChunkStore, qdrant: QdrantClient) -> None:
-    store.save(chunks("text"), DocumentInfo(client="acme"))
+    store.save(chunks("text"), DocumentInfo(client="acme"), "v1")
     point = qdrant.scroll("test")[0][0]
     metadata = {k: v for k, v in point.payload["metadata"].items() if k != "allowed_users"}
     qdrant.set_payload("test", {"metadata": metadata}, points=[point.id])
     assert found(store) == set()
+
+
+def test_version_is_known_only_for_that_document(store: ChunkStore) -> None:
+    store.save(chunks("one", "two"), DocumentInfo(client="acme"), "v1")
+    assert store.has_version("acme", "report.pdf", "v1")
+    assert not store.has_version("acme", "report.pdf", "v2")
+    assert not store.has_version("acme", "other.pdf", "v1")
+    assert not store.has_version("globex", "report.pdf", "v1")
+
+
+def test_unfinished_save_does_not_count_as_stored(store: ChunkStore, qdrant: QdrantClient) -> None:
+    store.save(chunks("one", "two"), DocumentInfo(client="acme"), "v1")
+    qdrant.delete("test", [qdrant.scroll("test")[0][0].id])
+    assert not store.has_version("acme", "report.pdf", "v1")
+
+
+def test_leftover_old_chunks_do_not_count_as_stored(
+    store: ChunkStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.save(chunks("old"), DocumentInfo(client="acme"), "v1")
+    monkeypatch.setattr(ChunkStore, "_delete", lambda *_, **__: None)
+    store.save(chunks("new"), DocumentInfo(client="acme"), "v2")
+    assert not store.has_version("acme", "report.pdf", "v2")
 
 
 @pytest.mark.parametrize(
@@ -169,12 +184,12 @@ def test_filters_narrow_the_search(
     for day, (name, doc_type, tags) in enumerate(details):
         clock.time = START + timedelta(days=day)
         info = DocumentInfo(client="acme", doc_type=doc_type, tags=tags)
-        store.save(chunks(name, source=f"{name}.pdf"), info)
+        store.save(chunks(name, source=f"{name}.pdf"), info, "v1")
     assert found(store, where=where) == expected
 
 
 def test_reopening_keeps_the_data(qdrant: QdrantClient, store: ChunkStore) -> None:
-    store.save(chunks("text"), DocumentInfo(client="acme"))
+    store.save(chunks("text"), DocumentInfo(client="acme"), "v1")
     again = ChunkStore(qdrant, "test", DeterministicFakeEmbedding(size=8), FakeSparse())
     assert found(again) == {"text"}
 
@@ -198,7 +213,7 @@ def test_unreachable_server_is_reported() -> None:
 )
 def test_save_needs_exactly_one_document(store: ChunkStore, documents: list[Document]) -> None:
     with pytest.raises(ValueError, match="exactly one"):
-        store.save(documents, DocumentInfo(client="acme"))
+        store.save(documents, DocumentInfo(client="acme"), "v1")
 
 
 @pytest.mark.parametrize(

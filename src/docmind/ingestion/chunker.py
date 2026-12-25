@@ -88,6 +88,7 @@ class Chunker(BaseDocumentTransformer):
         self._size = size
         self._overlap = size * overlap_percent // 100
         self._heading_room = heading_room
+        self.settings = (size, overlap_percent, heading_room)
 
     def transform_documents(self, documents: Sequence[Document], **_: Any) -> list[Document]:
         chunks: list[Document] = []
