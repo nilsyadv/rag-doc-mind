@@ -18,7 +18,8 @@ make eval        # recall@k, MRR on evals/datasets/golden_qa.jsonl (needs Qdrant
 make run         # API on :8000
 uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type T] [--tag T]...
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
-uv run docmind ask "question"
+uv run docmind search "question" --client NAME --user NAME [--source FILE] [--type T] [--tag T]...
+uv run docmind ask "question"   # not built yet
 ```
 
 Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single process only).
@@ -26,7 +27,7 @@ Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single proc
 ## Pipeline
 
 ingest: sha256 file -> skip if Qdrant already holds this version (content, users, type, tags, chunk settings; raise `_FORMAT` in pipeline.py when loading or chunking code changes) -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading and always contain it) -> stable uuid5 chunk ids -> embed dense and BM25 -> upsert with client, allowed users, upload date, type and tags -> delete the source's old chunks.
-ask: hybrid search top 20 -> cross-encoder rerank -> drop below `min_relevance` -> top 5 -> answer model structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent.
+ask: hybrid search top 20 -> cross-encoder rerank (adds `relevance`, 0 to 1) -> drop below `min_relevance` -> top 5 -> answer model structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent.
 
 ## Layout
 

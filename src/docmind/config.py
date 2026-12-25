@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     retrieve_k: int = Field(default=20, ge=1)
     final_k: int = Field(default=5, ge=1)
 
+    # Can be changed without re-indexing, but min_relevance must then be set again.
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    # Only removes clearly unrelated chunks. This model orders chunks well, but scores a right
+    # one worded differently from the question almost as low as a wrong one, so a higher
+    # value hides answers. Not yet tuned on real questions.
+    min_relevance: float = Field(default=0.00002, ge=0, le=1)
+
     @property
     def models_dir(self) -> Path:
         return self.data_dir / "models"
