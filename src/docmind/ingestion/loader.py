@@ -27,11 +27,11 @@ log = get_logger(__name__)
 MAX_DOCX_UNPACKED_BYTES = 200 * 1024 * 1024
 
 
-def load_file(path: Path) -> list[Document]:
-    """Load a supported file. Raises IngestionError if it cannot be read."""
+def load_file(path: Path, source: str | None = None) -> list[Document]:
+    """Load a supported file. `source` is the name to cite, by default the file name."""
     reader = _READERS.get(path.suffix.lower())
     if reader is None:
-        supported = ", ".join(sorted(_READERS))
+        supported = ", ".join(SUPPORTED_TYPES)
         raise IngestionError(f"{path.name}: unsupported file type. Supported: {supported}")
     if not path.is_file():
         raise IngestionError(f"{path.name}: file not found")
@@ -39,7 +39,7 @@ def load_file(path: Path) -> list[Document]:
     documents = reader(path)
     if not documents:
         raise IngestionError(f"{path.name}: no text found. Scanned files need OCR.")
-    return _with_origin(documents, path.name, sha256_file(path))
+    return _with_origin(documents, source or path.name, sha256_file(path))
 
 
 def load_text(text: str, source: str) -> list[Document]:
@@ -136,3 +136,5 @@ _READERS: dict[str, Callable[[Path], list[Document]]] = {
     ".pdf": _read_pdf,
     ".txt": _read_txt,
 }
+
+SUPPORTED_TYPES = tuple(sorted(_READERS))

@@ -1,0 +1,82 @@
+"""Load, chunk and save one document, or skip it when nothing about it has changed."""
+
+import hashlib
+import json
+from collections.abc import Callable
+from enum import StrEnum
+from pathlib import Path
+
+from langchain_core.documents import Document
+
+from docmind.config import Settings
+from docmind.domain import DocumentInfo
+from docmind.embeddings import load_embeddings
+from docmind.errors import IngestionError
+from docmind.index import ChunkStore, open_store
+from docmind.ingestion.chunker import Chunker, load_token_counter
+from docmind.ingestion.loader import load_file, load_text
+from docmind.utils import sha256_file
+
+# Raise this when loading or chunking code changes in a way that needs a re-index.
+_FORMAT = 1
+
+
+class Outcome(StrEnum):
+    SAVED = "saved"
+    UNCHANGED = "unchanged"
+
+
+class IngestPipeline:
+    def __init__(self, chunker: Chunker, store: ChunkStore) -> None:
+        self._chunker = chunker
+        self._store = store
+
+    def ingest_file(self, path: Path, info: DocumentInfo, source: str | None = None) -> Outcome:
+        """`source` is the name used in citations. It defaults to the file name."""
+        name = source or path.name
+        try:
+            content_hash = sha256_file(path)
+        except OSError as err:
+            raise IngestionError(f"{name}: cannot open file ({err.strerror})") from err
+        return self._ingest(name, content_hash, info, lambda: load_file(path, name))
+
+    def ingest_text(self, text: str, source: str, info: DocumentInfo) -> Outcome:
+        documents = load_text(text, source)
+        origin = documents[0].metadata
+        return self._ingest(origin["source"], origin["content_hash"], info, lambda: documents)
+
+    def _ingest(
+        self,
+        source: str,
+        content_hash: str,
+        info: DocumentInfo,
+        load: Callable[[], list[Document]],
+    ) -> Outcome:
+        version = self._version(content_hash, info)
+        if self._store.has_version(info.client, source, version):
+            return Outcome.UNCHANGED
+        chunks = self._chunker.transform_documents(load())
+        self._store.save(chunks, info, version)
+        return Outcome.SAVED
+
+    def _version(self, content_hash: str, info: DocumentInfo) -> str:
+        """Changes when anything that affects the stored chunks changes."""
+        parts = [
+            _FORMAT,
+            content_hash,
+            self._chunker.settings,
+            sorted(info.allowed_users or ()),
+            info.doc_type,
+            sorted(info.tags),
+        ]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def open_pipeline(settings: Settings) -> IngestPipeline:
+    chunker = Chunker(
+        load_token_counter(settings.embedding_model),
+        settings.chunk_size,
+        settings.chunk_overlap_percent,
+        settings.heading_room,
+    )
+    return IngestPipeline(chunker, open_store(settings, *load_embeddings(settings)))

@@ -47,6 +47,11 @@ def test_pdf_gives_one_document_per_page(tmp_path: Path) -> None:
     ]
 
 
+def test_file_can_be_given_another_name(tmp_path: Path) -> None:
+    documents = load_file(make_pdf(tmp_path / "a.pdf", ["Text"]), source="2025/a.pdf")
+    assert documents[0].metadata["source"] == "2025/a.pdf"
+
+
 def test_pdf_blank_page_keeps_numbering_and_warns(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
