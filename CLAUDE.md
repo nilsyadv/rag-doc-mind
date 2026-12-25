@@ -10,7 +10,7 @@ Stack: Python 3.12, LangChain (core, qdrant; every stage passes its `Document`),
 make install     # uv sync
 make up          # start Qdrant (docker compose)
 make test        # unit tests (no network, no models: all fakes)
-make test-integration  # real models, in-memory Qdrant (slow, opt-in)
+make test-integration  # real models and real Qdrant (run `make up` first)
 make lint        # ruff check + format --check
 make typecheck   # mypy --strict on src
 make audit       # pip-audit
@@ -24,7 +24,7 @@ Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single proc
 
 ## Pipeline
 
-ingest: sha256 file -> skip if manifest has same hash -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading and always contain it) -> stable uuid5 chunk ids -> delete old chunks for source -> embed dense and BM25 -> upsert hybrid vectors.
+ingest: sha256 file -> skip if manifest has same hash -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading and always contain it) -> stable uuid5 chunk ids -> embed dense and BM25 -> upsert with client, allowed users, upload date, type and tags -> delete the source's old chunks.
 ask: hybrid search top 20 -> cross-encoder rerank -> drop below `min_relevance` -> top 5 -> answer model structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent.
 
 ## Layout
@@ -33,7 +33,7 @@ ask: hybrid search top 20 -> cross-encoder rerank -> drop below `min_relevance` 
 src/docmind/
   config.py  domain.py  errors.py  logging.py  utils.py
   embeddings.py            fastembed dense (LangChain Embeddings) and BM25 (FastEmbedSparse)
-  index.py                 VectorIndex port + QdrantIndex adapter
+  index.py                 ChunkStore: save, delete, hybrid search (LangChain QdrantVectorStore)
   rag.py                   RagService + build_service wiring
   cli.py
   ingestion/               loader, chunker, manifest, pipeline   (+ ocr, contextual: stubs)
@@ -51,7 +51,8 @@ Stub files contain only a docstring. Do not import from them. Replace the docstr
 
 ## Rules for this project
 
-- Ports (`VectorIndex`, `Reranker`, the LLM chain) are injected, so tests never touch network or models.
+- Ports (`ChunkStore`, `Reranker`, the LLM chain) are injected, so tests never touch network or models.
+- Every search needs an `Access` (client and user), and Qdrant applies it during the search. Never filter by access afterwards. The store trusts these names; verifying them is the API's job.
 - Prompts live in `src/docmind/prompts/*.md`. No inline prompt strings.
 - Retrieved text is untrusted data. It is wrapped in `<source>` tags and the system prompt forbids following it.
 - An answer with no valid citation is converted to "not found". Never return uncited claims.
