@@ -1,10 +1,14 @@
-.PHONY: install test lint fmt typecheck audit
+.PHONY: install test lint fmt typecheck audit test-integration
 
 install:
 	uv sync
 
 test:
 	uv run pytest -q tests/unit
+
+# Real models. Downloads about 70 MB to data/models the first time.
+test-integration:
+	uv run pytest -q tests/integration
 
 lint:
 	uv run ruff check .

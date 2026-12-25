@@ -38,8 +38,9 @@ class Settings(BaseSettings):
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "docmind"
 
-    # Changing the embedding model means re-indexing every document.
+    # Changing either model means re-indexing every document.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    sparse_model: str = "Qdrant/bm25"
     embedding_max_tokens: int = Field(default=512, ge=1)
 
     # In the embedding model's tokens. The answer model does not affect these.
@@ -50,9 +51,18 @@ class Settings(BaseSettings):
     retrieve_k: int = Field(default=20, ge=1)
     final_k: int = Field(default=5, ge=1)
 
+    @property
+    def models_dir(self) -> Path:
+        return self.data_dir / "models"
+
+    @property
+    def heading_room(self) -> int:
+        """Tokens left beside a full chunk before the embedding model cuts text off."""
+        return self.embedding_max_tokens - _MARKER_TOKENS - self.chunk_size
+
     @model_validator(mode="after")
     def _check_related_values(self) -> Self:
-        if self.chunk_size + _MARKER_TOKENS > self.embedding_max_tokens:
+        if self.heading_room < 0:
             raise ValueError("chunk_size does not fit embedding_max_tokens")
         if self.final_k > self.retrieve_k:
             raise ValueError("final_k must not be larger than retrieve_k")

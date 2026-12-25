@@ -13,6 +13,10 @@ class IngestionError(DocMindError):
     """A document could not be parsed or indexed."""
 
 
+class EmbeddingError(DocMindError):
+    """An embedding model could not be loaded."""
+
+
 class RetrievalError(DocMindError):
     """The vector store could not be searched."""
 

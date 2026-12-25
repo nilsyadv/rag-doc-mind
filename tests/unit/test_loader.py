@@ -5,8 +5,8 @@ from pathlib import Path
 import docx
 import pymupdf
 import pytest
+from langchain_core.documents import Document
 
-from docmind.domain import Section
 from docmind.errors import IngestionError
 from docmind.ingestion import loader
 from docmind.ingestion.loader import load_file, load_text
@@ -27,23 +27,32 @@ def make_pdf(path: Path, pages: list[str], password: str | None = None) -> Path:
     return path
 
 
-def test_pdf_gives_one_section_per_page(tmp_path: Path) -> None:
+def located(documents: list[Document]) -> list[tuple[str, dict[str, object]]]:
+    """Each text with the metadata that says where in the file it came from."""
+    shared = {"source", "content_hash"}
+    return [
+        (d.page_content, {k: v for k, v in d.metadata.items() if k not in shared})
+        for d in documents
+    ]
+
+
+def test_pdf_gives_one_document_per_page(tmp_path: Path) -> None:
     path = make_pdf(tmp_path / "notes.pdf", ["Mean is the average.", "Variance is spread."])
-    document = load_file(path)
-    assert document.source == "notes.pdf"
-    assert document.content_hash == sha256_file(path)
-    assert document.sections == (
-        Section("Mean is the average.", page=1),
-        Section("Variance is spread.", page=2),
-    )
+    documents = load_file(path)
+    assert {d.metadata["source"] for d in documents} == {"notes.pdf"}
+    assert {d.metadata["content_hash"] for d in documents} == {sha256_file(path)}
+    assert located(documents) == [
+        ("Mean is the average.", {"page": 1}),
+        ("Variance is spread.", {"page": 2}),
+    ]
 
 
 def test_pdf_blank_page_keeps_numbering_and_warns(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     configure_logging()
-    document = load_file(make_pdf(tmp_path / "gap.pdf", ["First", "", "Third"]))
-    assert [section.page for section in document.sections] == [1, 3]
+    documents = load_file(make_pdf(tmp_path / "gap.pdf", ["First", "", "Third"]))
+    assert [d.metadata["page"] for d in documents] == [1, 3]
     line = json.loads(capsys.readouterr().err)
     assert (line["event"], line["pages"]) == ("pdf_pages_without_text", 1)
 
@@ -72,13 +81,13 @@ def test_docx_splits_by_heading_and_keeps_table_in_order(tmp_path: Path) -> None
     path = tmp_path / "notes.docx"
     document.save(str(path))
 
-    assert load_file(path).sections == (
-        Section("Intro text."),
-        Section(
+    assert located(load_file(path)) == [
+        ("Intro text.", {}),
+        (
             "Averages\n\nMean and median.\n\nName | Value\nMean | 4\n\nAfter the table.",
-            heading="Averages",
+            {"heading": "Averages"},
         ),
-    )
+    ]
 
 
 def test_docx_merged_cell_appears_once(tmp_path: Path) -> None:
@@ -88,7 +97,7 @@ def test_docx_merged_cell_appears_once(tmp_path: Path) -> None:
     table.cell(0, 2).text = "Last"
     path = tmp_path / "merged.docx"
     document.save(str(path))
-    assert load_file(path).sections == (Section("Wide | Last"),)
+    assert located(load_file(path)) == [("Wide | Last", {})]
 
 
 def test_docx_that_unpacks_too_large_is_rejected(
@@ -117,7 +126,7 @@ def test_docx_with_damaged_body_is_rejected(tmp_path: Path, body: bytes | None) 
 def test_txt_file_drops_byte_order_mark(tmp_path: Path) -> None:
     path = tmp_path / "Notes.TXT"
     path.write_bytes(b"\xef\xbb\xbf  caf\xc3\xa9 notes\n")
-    assert load_file(path).sections == (Section("café notes"),)
+    assert located(load_file(path)) == [("café notes", {})]
 
 
 def test_txt_file_must_be_utf8(tmp_path: Path) -> None:
@@ -147,16 +156,18 @@ def test_missing_file_is_reported(tmp_path: Path) -> None:
         load_file(tmp_path / "missing.pdf")
 
 
-def test_pasted_text_becomes_one_section() -> None:
-    document = load_text("  A long paragraph.\n\nAnother one.  ", source="my notes")
-    assert document.source == "my notes"
-    assert document.sections == (Section("A long paragraph.\n\nAnother one."),)
+def test_pasted_text_becomes_one_document() -> None:
+    documents = load_text("  A long paragraph.\n\nAnother one.  ", source="my notes")
+    assert documents[0].metadata["source"] == "my notes"
+    assert located(documents) == [("A long paragraph.\n\nAnother one.", {})]
 
 
 def test_pasted_text_hash_follows_content() -> None:
-    first = load_text("one", source="a").content_hash
-    assert load_text("one", source="b").content_hash == first
-    assert load_text("two", source="a").content_hash != first
+    def content_hash(text: str, source: str) -> str:
+        return str(load_text(text, source)[0].metadata["content_hash"])
+
+    assert content_hash("one", "a") == content_hash("one", "b")
+    assert content_hash("one", "a") != content_hash("two", "a")
 
 
 @pytest.mark.parametrize(("text", "source"), [("  \n", "notes"), ("content", "  ")])

@@ -15,6 +15,14 @@ def test_defaults_match_documented_pipeline() -> None:
     assert settings.anthropic_api_key is None
 
 
+def test_derived_values_follow_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCMIND_DATA_DIR", "elsewhere")
+    monkeypatch.setenv("DOCMIND_CHUNK_SIZE", "500")
+    settings = get_settings()
+    assert settings.models_dir == Path("elsewhere/models")
+    assert settings.heading_room == 10
+
+
 def test_environment_overrides_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
     Path(".env").write_text("DOCMIND_CHUNK_SIZE=300\nDOCMIND_FINAL_K=3\n")
     monkeypatch.setenv("DOCMIND_CHUNK_SIZE", "350")

@@ -5,6 +5,9 @@ description = "PDF question answering with citations"
 requires-python = "==3.12.*"
 # Runtime dependencies are added with the step that first needs them.
 dependencies = [
+    "fastembed>=0.10",
+    "langchain-core>=1.0",
+    "langchain-qdrant>=1.0",
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
     "pymupdf>=1.24",
@@ -44,4 +47,5 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 strict = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# Integration tests load real models, so they run only when named.
+testpaths = ["tests/unit"]

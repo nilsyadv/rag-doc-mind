@@ -1,4 +1,8 @@
-"""Turn a PDF, DOCX, text file or pasted text into one common shape."""
+"""Turn a PDF, DOCX, text file or pasted text into LangChain documents.
+
+Metadata: `source` and `content_hash` always, `page` for PDF, `heading` for DOCX text that
+sits under one. Word computes pages only when it renders a file, so DOCX has none.
+"""
 
 import hashlib
 import zipfile
@@ -11,8 +15,8 @@ from docx.document import Document as DocxDocument
 from docx.opc.exceptions import OpcError
 from docx.table import Table
 from docx.text.paragraph import Paragraph
+from langchain_core.documents import Document
 
-from docmind.domain import LoadedDocument, Section
 from docmind.errors import IngestionError
 from docmind.logging import get_logger
 from docmind.utils import sha256_file
@@ -23,7 +27,7 @@ log = get_logger(__name__)
 MAX_DOCX_UNPACKED_BYTES = 200 * 1024 * 1024
 
 
-def load_file(path: Path) -> LoadedDocument:
+def load_file(path: Path) -> list[Document]:
     """Load a supported file. Raises IngestionError if it cannot be read."""
     reader = _READERS.get(path.suffix.lower())
     if reader is None:
@@ -32,24 +36,30 @@ def load_file(path: Path) -> LoadedDocument:
     if not path.is_file():
         raise IngestionError(f"{path.name}: file not found")
 
-    sections = tuple(reader(path))
-    if not sections:
+    documents = reader(path)
+    if not documents:
         raise IngestionError(f"{path.name}: no text found. Scanned files need OCR.")
-    return LoadedDocument(path.name, sha256_file(path), sections)
+    return _with_origin(documents, path.name, sha256_file(path))
 
 
-def load_text(text: str, source: str) -> LoadedDocument:
+def load_text(text: str, source: str) -> list[Document]:
     """Load pasted text. `source` is the name shown in citations."""
     if not source.strip():
         raise IngestionError("pasted text needs a source name")
     if not text.strip():
         raise IngestionError(f"{source}: text is empty")
     content_hash = hashlib.sha256(text.encode()).hexdigest()
-    return LoadedDocument(source.strip(), content_hash, (Section(text.strip()),))
+    return _with_origin([Document(text.strip())], source.strip(), content_hash)
 
 
-def _read_pdf(path: Path) -> list[Section]:
-    sections: list[Section] = []
+def _with_origin(documents: list[Document], source: str, content_hash: str) -> list[Document]:
+    for document in documents:
+        document.metadata.update(source=source, content_hash=content_hash)
+    return documents
+
+
+def _read_pdf(path: Path) -> list[Document]:
+    documents: list[Document] = []
     try:
         with pymupdf.open(path) as pdf:  # type: ignore[no-untyped-call]
             if not pdf.is_pdf:
@@ -60,16 +70,16 @@ def _read_pdf(path: Path) -> list[Section]:
             for number, page in enumerate(pdf, start=1):
                 text = page.get_text().strip()
                 if text:
-                    sections.append(Section(text, page=number))
+                    documents.append(Document(text, metadata={"page": number}))
     except (RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase) as err:
         raise IngestionError(f"{path.name}: cannot read PDF") from err
 
-    if 0 < len(sections) < page_count:
-        log.warning("pdf_pages_without_text", source=path.name, pages=page_count - len(sections))
-    return sections
+    if 0 < len(documents) < page_count:
+        log.warning("pdf_pages_without_text", source=path.name, pages=page_count - len(documents))
+    return documents
 
 
-def _read_docx(path: Path) -> list[Section]:
+def _read_docx(path: Path) -> list[Document]:
     try:
         with zipfile.ZipFile(path) as archive:
             unpacked = sum(item.file_size for item in archive.infolist())
@@ -81,9 +91,9 @@ def _read_docx(path: Path) -> list[Section]:
         raise IngestionError(f"{path.name}: cannot read DOCX") from err
 
 
-def _docx_sections(document: DocxDocument) -> Iterator[Section]:
-    """Start a new section at each heading. The heading stays in the text so it is searchable."""
-    heading: str | None = None
+def _docx_sections(document: DocxDocument) -> Iterator[Document]:
+    """Start a new document at each heading. The heading stays in the text so it is searchable."""
+    metadata: dict[str, str] = {}
     blocks: list[str] = []
     for item in document.iter_inner_content():
         text = _table_text(item) if isinstance(item, Table) else item.text.strip()
@@ -91,11 +101,11 @@ def _docx_sections(document: DocxDocument) -> Iterator[Section]:
             continue
         if isinstance(item, Paragraph) and _is_heading(item):
             if blocks:
-                yield Section("\n\n".join(blocks), heading=heading)
-            heading, blocks = text, []
+                yield Document("\n\n".join(blocks), metadata=metadata)
+            metadata, blocks = {"heading": text}, []
         blocks.append(text)
     if blocks:
-        yield Section("\n\n".join(blocks), heading=heading)
+        yield Document("\n\n".join(blocks), metadata=metadata)
 
 
 def _is_heading(paragraph: Paragraph) -> bool:
@@ -113,15 +123,15 @@ def _table_text(table: Table) -> str:
     return "\n".join(lines)
 
 
-def _read_txt(path: Path) -> list[Section]:
+def _read_txt(path: Path) -> list[Document]:
     try:
         text = path.read_text(encoding="utf-8-sig").strip()
     except UnicodeDecodeError as err:
         raise IngestionError(f"{path.name}: text file must be UTF-8") from err
-    return [Section(text)] if text else []
+    return [Document(text)] if text else []
 
 
-_READERS: dict[str, Callable[[Path], list[Section]]] = {
+_READERS: dict[str, Callable[[Path], list[Document]]] = {
     ".docx": _read_docx,
     ".pdf": _read_pdf,
     ".txt": _read_txt,

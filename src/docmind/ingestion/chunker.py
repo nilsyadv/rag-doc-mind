@@ -1,19 +1,24 @@
-"""Cut a loaded document into overlapping chunks that fit the embedding model.
+"""Cut loaded documents into overlapping chunks that fit the embedding model.
 
 Sizes are in the embedding model's tokens. The answer model plays no part here, so one
-index serves any of them. Work is done on offsets into the original text, which means a
-chunk is always an exact slice of the document.
+index serves any of them. LangChain's recursive splitter repeats only whole paragraphs, which
+gave no overlap for long ones, so sentences are packed here instead.
+
+Metadata: `source`, `content_hash` and `chunk_index` always, `heading` for DOCX, and
+`page_start` with `page_end` for PDF.
 """
 
 import re
 import uuid
 from bisect import bisect_right
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from itertools import groupby
+from typing import Any
 
+from langchain_core.documents import BaseDocumentTransformer, Document
 from tokenizers import Tokenizer
 
-from docmind.domain import Chunk, LoadedDocument, Section
 from docmind.errors import IngestionError
 
 TokenCounter = Callable[[str], int]
@@ -43,16 +48,23 @@ class _Passage:
     page_starts: list[int] = field(default_factory=list)
     pages: list[int] = field(default_factory=list)
 
-    def add_page(self, section: Section, page: int) -> None:
+    def add_page(self, text: str, page: int) -> None:
         if self.text:
             self.text += "\n"
         self.page_starts.append(len(self.text))
         self.pages.append(page)
-        self.text += section.text
+        self.text += text
 
-    def page_at(self, offset: int) -> int | None:
-        if not self.pages:
-            return None
+    def metadata(self, start: int, end: int) -> dict[str, Any]:
+        found: dict[str, Any] = {}
+        if self.heading:
+            found["heading"] = self.heading
+        if self.pages:
+            found["page_start"] = self._page_at(start)
+            found["page_end"] = self._page_at(end - 1)
+        return found
+
+    def _page_at(self, offset: int) -> int:
         return self.pages[bisect_right(self.page_starts, offset) - 1]
 
 
@@ -68,30 +80,47 @@ def load_token_counter(model_name: str) -> TokenCounter:
     return lambda text: len(tokenizer.encode(text, add_special_tokens=False).ids)
 
 
-class Chunker:
-    def __init__(self, count_tokens: TokenCounter, size: int, overlap_percent: int) -> None:
+class Chunker(BaseDocumentTransformer):
+    def __init__(
+        self, count_tokens: TokenCounter, size: int, overlap_percent: int, heading_room: int
+    ) -> None:
         self._count = count_tokens
         self._size = size
         self._overlap = size * overlap_percent // 100
+        self._heading_room = heading_room
 
-    def split(self, document: LoadedDocument) -> list[Chunk]:
-        chunks: list[Chunk] = []
-        for passage in _passages(document.sections):
-            for start, end in self._pack(passage.text):
-                text = passage.text[start:end].strip()
-                index = len(chunks)
+    def transform_documents(self, documents: Sequence[Document], **_: Any) -> list[Document]:
+        chunks: list[Document] = []
+        for (source, content_hash), group in groupby(documents, _origin):
+            pieces = (piece for passage in _passages(group) for piece in self._pieces(passage))
+            for index, (text, metadata) in enumerate(pieces):
                 chunks.append(
-                    Chunk(
-                        id=_chunk_id(document, index, text),
-                        text=text,
-                        source=document.source,
-                        index=index,
-                        heading=passage.heading,
-                        page_start=passage.page_at(start),
-                        page_end=passage.page_at(end - 1),
+                    Document(
+                        text,
+                        id=_chunk_id(source, content_hash, index, text),
+                        metadata={
+                            "source": source,
+                            "content_hash": content_hash,
+                            # Lets search fetch the chunks before and after a match.
+                            "chunk_index": index,
+                            **metadata,
+                        },
                     )
                 )
         return chunks
+
+    def _pieces(self, passage: _Passage) -> Iterator[tuple[str, dict[str, Any]]]:
+        for start, end in self._pack(passage.text):
+            text = self._with_heading(passage.text[start:end].strip(), passage.heading)
+            yield text, passage.metadata(start, end)
+
+    def _with_heading(self, text: str, heading: str | None) -> str:
+        """Only the first chunk under a heading contains it, so add it to the others."""
+        if heading is None or heading in text:
+            return text
+        # A token is at least one character, so this can never push out chunk text.
+        heading = heading[: self._heading_room].strip()
+        return f"{heading}\n\n{text}" if heading else text
 
     def _pack(self, text: str) -> Iterator[tuple[int, int]]:
         """Fill each chunk with sentences, then start the next one with the last few."""
@@ -137,20 +166,25 @@ class Chunker:
         return tail
 
 
-def _passages(sections: tuple[Section, ...]) -> list[_Passage]:
+def _origin(document: Document) -> tuple[str, str]:
+    return document.metadata["source"], document.metadata["content_hash"]
+
+
+def _passages(documents: Iterable[Document]) -> list[_Passage]:
     """Join PDF pages, and attach a heading with no text of its own to what follows it."""
     passages: list[_Passage] = []
     lone_headings: list[str] = []
-    for section in sections:
-        if section.page is not None:
-            if not passages or not passages[-1].pages:
+    for document in documents:
+        text = document.page_content
+        page, heading = document.metadata.get("page"), document.metadata.get("heading")
+        if page is not None:
+            if not passages:
                 passages.append(_Passage(""))
-            passages[-1].add_page(section, section.page)
-        elif section.text == section.heading:
-            lone_headings.append(section.text)
+            passages[-1].add_page(text, page)
+        elif text == heading:
+            lone_headings.append(text)
         else:
-            text = "\n\n".join([*lone_headings, section.text])
-            passages.append(_Passage(text, section.heading))
+            passages.append(_Passage("\n\n".join([*lone_headings, text]), heading))
             lone_headings = []
     if lone_headings:
         passages.append(_Passage("\n\n".join(lone_headings), lone_headings[-1]))
@@ -173,7 +207,6 @@ def _total(spans: list[_Span]) -> int:
     return sum(span.tokens for span in spans)
 
 
-def _chunk_id(document: LoadedDocument, index: int, text: str) -> str:
+def _chunk_id(source: str, content_hash: str, index: int, text: str) -> str:
     # The text is included so that new chunk settings never reuse an old id.
-    key = "\n".join([document.source, document.content_hash, str(index), text])
-    return str(uuid.uuid5(_NAMESPACE, key))
+    return str(uuid.uuid5(_NAMESPACE, "\n".join([source, content_hash, str(index), text])))
