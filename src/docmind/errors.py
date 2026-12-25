@@ -17,6 +17,10 @@ class EmbeddingError(DocMindError):
     """An embedding model could not be loaded."""
 
 
+class StorageError(DocMindError):
+    """The vector database could not be reached or used."""
+
+
 class RetrievalError(DocMindError):
     """The vector store could not be searched."""
 

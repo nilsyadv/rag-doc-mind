@@ -23,6 +23,14 @@ def test_derived_values_follow_settings(monkeypatch: pytest.MonkeyPatch) -> None
     assert settings.heading_room == 10
 
 
+def test_each_model_gets_its_own_collection(monkeypatch: pytest.MonkeyPatch) -> None:
+    default = get_settings().collection_name
+    assert default == "docmind--baai-bge-small-en-v1-5--qdrant-bm25"
+    get_settings.cache_clear()
+    monkeypatch.setenv("DOCMIND_EMBEDDING_MODEL", "intfloat/multilingual-e5-small")
+    assert get_settings().collection_name != default
+
+
 def test_environment_overrides_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
     Path(".env").write_text("DOCMIND_CHUNK_SIZE=300\nDOCMIND_FINAL_K=3\n")
     monkeypatch.setenv("DOCMIND_CHUNK_SIZE", "350")

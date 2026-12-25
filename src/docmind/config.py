@@ -1,5 +1,6 @@
 """Typed settings, read from DOCMIND_* environment variables and .env."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
@@ -54,6 +55,12 @@ class Settings(BaseSettings):
     @property
     def models_dir(self) -> Path:
         return self.data_dir / "models"
+
+    @property
+    def collection_name(self) -> str:
+        """One collection per pair of models, because their vectors must never be mixed."""
+        parts = (self.qdrant_collection, self.embedding_model, self.sparse_model)
+        return "--".join(re.sub(r"[^a-z0-9]+", "-", part.lower()).strip("-") for part in parts)
 
     @property
     def heading_room(self) -> int:

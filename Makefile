@@ -1,4 +1,4 @@
-.PHONY: install test lint fmt typecheck audit test-integration
+.PHONY: install test lint fmt typecheck audit test-integration up down
 
 install:
 	uv sync
@@ -6,7 +6,15 @@ install:
 test:
 	uv run pytest -q tests/unit
 
-# Real models. Downloads about 70 MB to data/models the first time.
+# Start and stop Qdrant. Its data is kept in a Docker volume.
+up:
+	docker compose up -d --wait qdrant
+
+down:
+	docker compose down
+
+# Real models and a real Qdrant, so run `make up` first.
+# Downloads about 70 MB to data/models the first time.
 test-integration:
 	uv run pytest -q tests/integration
 

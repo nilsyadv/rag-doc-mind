@@ -1,0 +1,182 @@
+"""Stores chunks in Qdrant and searches them by meaning and exact words together."""
+
+import uuid
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
+
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
+from langchain_qdrant import QdrantVectorStore, RetrievalMode
+from langchain_qdrant.qdrant import QdrantVectorStoreError
+from langchain_qdrant.sparse_embeddings import SparseEmbeddings
+from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import ApiException
+
+from docmind.config import Settings
+from docmind.domain import Access, DocumentInfo, SearchFilter
+from docmind.errors import StorageError
+from docmind.logging import get_logger
+
+log = get_logger(__name__)
+
+# Stored in allowed_users when the whole client may read a document. A chunk without the
+# field matches nobody, so missing data hides a document instead of exposing it.
+EVERYONE = "*"
+
+_NAMESPACE = uuid.UUID("0b7c9a52-3f0e-4d3b-8f57-5a1f7f0c2d94")
+_SPARSE_VECTOR = "bm25"
+_TIMEOUT_S = 30
+
+_INDEXES: dict[str, models.PayloadSchemaType | models.KeywordIndexParams] = {
+    # Qdrant keeps each tenant's vectors together, which speeds up per-client search.
+    "client": models.KeywordIndexParams(type=models.KeywordIndexType.KEYWORD, is_tenant=True),
+    "allowed_users": models.PayloadSchemaType.KEYWORD,
+    "source": models.PayloadSchemaType.KEYWORD,
+    "doc_type": models.PayloadSchemaType.KEYWORD,
+    "tags": models.PayloadSchemaType.KEYWORD,
+    "uploaded_at": models.PayloadSchemaType.DATETIME,
+}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class ChunkStore:
+    def __init__(
+        self,
+        client: QdrantClient,
+        collection: str,
+        dense: Embeddings,
+        sparse: SparseEmbeddings,
+        now: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._client = client
+        self._collection = collection
+        self._now = now
+        with _storage_errors("cannot open the document store"):
+            self._create_collection(vector_size=len(dense.embed_query("size")))
+            self._vectors = QdrantVectorStore(
+                client,
+                collection,
+                dense,
+                RetrievalMode.HYBRID,
+                sparse_embedding=sparse,
+                sparse_vector_name=_SPARSE_VECTOR,
+            )
+
+    def save(self, chunks: Sequence[Document], info: DocumentInfo) -> None:
+        """Store one document's chunks, replacing any earlier version of it."""
+        sources = {chunk.metadata["source"] for chunk in chunks}
+        if len(sources) != 1:
+            raise ValueError("save needs the chunks of exactly one document")
+        source = sources.pop()
+
+        details = {
+            "client": info.client,
+            "allowed_users": list(info.allowed_users or (EVERYONE,)),
+            "uploaded_at": self._now().isoformat(),
+            "doc_type": info.doc_type,
+            "tags": list(info.tags),
+        }
+        stored = [
+            Document(
+                chunk.page_content,
+                id=_stored_id(info.client, chunk),
+                metadata={**chunk.metadata, **details},
+            )
+            for chunk in chunks
+        ]
+        with _storage_errors(f"cannot save {source}"):
+            # Add before deleting, so a failure never leaves the document unsearchable.
+            self._vectors.add_documents(stored)
+            new_ids = models.HasIdCondition(has_id=[chunk.id for chunk in stored if chunk.id])
+            self._delete(info.client, source, keep=new_ids)
+        log.info("document_saved", client=info.client, source=source, chunks=len(stored))
+
+    def delete(self, client: str, source: str) -> None:
+        with _storage_errors(f"cannot delete {source}"):
+            self._delete(client, source)
+        log.info("document_deleted", client=client, source=source)
+
+    def search(
+        self, question: str, access: Access, limit: int, where: SearchFilter | None = None
+    ) -> list[Document]:
+        """Best matches this user may read. They are the closest found, not always relevant."""
+        with _storage_errors("cannot search documents"):
+            return self._vectors.similarity_search(
+                question, k=limit, filter=_search_filter(access, where or SearchFilter())
+            )
+
+    def _delete(self, client: str, source: str, keep: models.HasIdCondition | None = None) -> None:
+        old = models.Filter(
+            must=[_equals("client", client), _equals("source", source)],
+            must_not=[keep] if keep else None,
+        )
+        self._client.delete(self._collection, models.FilterSelector(filter=old))
+
+    def _create_collection(self, vector_size: int) -> None:
+        if not self._client.collection_exists(self._collection):
+            self._client.create_collection(
+                self._collection,
+                vectors_config=models.VectorParams(
+                    size=vector_size, distance=models.Distance.COSINE
+                ),
+                sparse_vectors_config={
+                    _SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
+                },
+            )
+        # Safe to repeat, and repairs a collection whose setup was interrupted.
+        for name, schema in _INDEXES.items():
+            self._client.create_payload_index(self._collection, f"metadata.{name}", schema)
+
+
+def open_store(settings: Settings, dense: Embeddings, sparse: SparseEmbeddings) -> ChunkStore:
+    key = settings.qdrant_api_key
+    client = QdrantClient(
+        location=settings.qdrant_url,
+        api_key=key.get_secret_value() if key else None,
+        timeout=_TIMEOUT_S,
+    )
+    return ChunkStore(client, settings.collection_name, dense, sparse)
+
+
+def _search_filter(access: Access, where: SearchFilter) -> models.Filter:
+    must: list[models.Condition] = [
+        _equals("client", access.client),
+        _any_of("allowed_users", [access.user, EVERYONE]),
+    ]
+    if where.source:
+        must.append(_equals("source", where.source))
+    if where.doc_type:
+        must.append(_equals("doc_type", where.doc_type))
+    if where.tags:
+        must.append(_any_of("tags", list(where.tags)))
+    if where.uploaded_from or where.uploaded_to:
+        dates = models.DatetimeRange(gte=where.uploaded_from, lte=where.uploaded_to)
+        must.append(models.FieldCondition(key="metadata.uploaded_at", range=dates))
+    return models.Filter(must=must)
+
+
+def _equals(name: str, value: str) -> models.FieldCondition:
+    return models.FieldCondition(key=f"metadata.{name}", match=models.MatchValue(value=value))
+
+
+def _any_of(name: str, values: list[str]) -> models.FieldCondition:
+    return models.FieldCondition(key=f"metadata.{name}", match=models.MatchAny(any=values))
+
+
+def _stored_id(client: str, chunk: Document) -> str:
+    """Two clients may upload the same file, so the client is part of the id."""
+    if chunk.id is None:
+        raise ValueError("chunks need an id before they are saved")
+    return str(uuid.uuid5(_NAMESPACE, f"{client}\n{chunk.id}"))
+
+
+@contextmanager
+def _storage_errors(message: str) -> Iterator[None]:
+    try:
+        yield
+    except (ApiException, QdrantVectorStoreError) as err:
+        raise StorageError(message) from err
