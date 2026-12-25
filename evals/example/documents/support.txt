@@ -1,0 +1,1 @@
+Support notes. Error 4021 means the payment card has expired. Ask the customer to add a new card. Error 4022 means the bank refused the payment.

@@ -64,3 +64,4 @@ strict = true
 [tool.pytest.ini_options]
 # Integration tests load real models, so they run only when named.
 testpaths = ["tests/unit"]
+pythonpath = ["."] # for evals

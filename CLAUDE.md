@@ -12,9 +12,10 @@ make up          # start Qdrant (docker compose)
 make test        # unit tests (no network, no models: all fakes)
 make test-integration  # real models and real Qdrant (run `make up` first)
 make lint        # ruff check + format --check
-make typecheck   # mypy --strict on src
+make typecheck   # mypy --strict on src and evals
 make audit       # pip-audit
-make eval        # recall@k, MRR on evals/datasets/golden_qa.jsonl (needs Qdrant + indexed PDFs)
+make eval        # search scores on evals/datasets/golden_qa.jsonl and the documents in data/eval (needs make up)
+make eval-answers  # also scores answers; calls the answer model, which costs money
 make run         # API on 127.0.0.1:8000, test page at /docs (needs make up, DOCMIND_AUTH_SECRET and the answer model's key)
 uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type T] [--tag T]...
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
@@ -47,7 +48,7 @@ src/docmind/
   api/                     app.py, auth.py, deps.py, routes/(ask, documents, health; feedback stub)
   prompts/answer.md        system prompt (package data)
   query/ agent/ safety/ graph/ cache.py mcp_server.py   stubs: docstring only, not built
-evals/                     metrics.py, run.py, datasets/(golden_qa, adversarial).jsonl, reports/
+evals/                     metrics.py, run.py, datasets/golden_qa.jsonl (adversarial: stub), example/ (made up, only to try the tool), reports/ (gitignored)
 tests/                     unit/ (fakes), integration/ (real models, opt-in), data/sample.pdf
 scripts/  docs/(architecture.md, decisions.md)  data/ (gitignored)
 ```

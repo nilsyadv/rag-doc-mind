@@ -1,4 +1,4 @@
-.PHONY: install test lint fmt typecheck audit test-integration up down run
+.PHONY: install test lint fmt typecheck audit test-integration up down run eval eval-answers
 
 # Every answer model's library, for development. A client needs only `uv sync --extra claude`.
 install:
@@ -18,6 +18,15 @@ down:
 run:
 	uv run uvicorn --factory docmind.api.app:create_app --port 8000 --no-access-log
 
+# Scores on evals/datasets/golden_qa.jsonl and the documents in data/eval. Needs `make up`.
+# To try it: make eval ARGS="--documents evals/example/documents --questions evals/example/questions.jsonl"
+eval:
+	uv run python -m evals.run $(ARGS)
+
+# Also calls the answer model, which costs money and sends it extracts of the documents.
+eval-answers:
+	uv run python -m evals.run --answers $(ARGS)
+
 # Real models and a real Qdrant, so run `make up` first.
 # Downloads about 70 MB to data/models the first time.
 test-integration:
@@ -32,7 +41,7 @@ fmt:
 	uv run ruff format .
 
 typecheck:
-	uv run mypy src
+	uv run mypy src evals
 
 audit:
 	uv run pip-audit --skip-editable
