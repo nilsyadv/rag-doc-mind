@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     xai_api_key: SecretStr | None = Field(default=None, validation_alias="XAI_API_KEY")
     deepseek_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPSEEK_API_KEY")
 
+    # Signs the API's login tokens. Changing it cancels every token.
+    auth_secret: SecretStr | None = None
+    token_hours: int = Field(default=8, ge=1)
+    max_upload_mb: int = Field(default=50, ge=1)
+
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "docmind"

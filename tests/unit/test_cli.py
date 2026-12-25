@@ -1,10 +1,12 @@
 import io
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from langchain_core.documents import Document
 
 from docmind import cli
+from docmind.api.auth import Identity, Role, TokenAuth
 from docmind.cli import main
 from docmind.domain import NOT_FOUND, Access, Answer, Citation, DocumentInfo, SearchFilter
 from docmind.errors import IngestionError, StorageError
@@ -228,3 +230,18 @@ def test_ask_says_when_there_is_no_answer(
 ) -> None:
     assert main(["ask", "why?", "--client", "acme", "--user", "asha"]) == 0
     assert capsys.readouterr().out == "not found in your documents\n"
+
+
+def test_token_carries_who_and_role(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "s" * 32
+    monkeypatch.setenv("DOCMIND_AUTH_SECRET", secret)
+    assert main(["token", "--client", "acme", "--user", "asha", "--role", "editor"]) == 0
+    identity = TokenAuth(secret, timedelta(hours=1)).verify(capsys.readouterr().out.strip())
+    assert identity == Identity(client="acme", user="asha", role=Role.EDITOR)
+
+
+def test_token_needs_a_secret(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["token", "--client", "acme", "--user", "asha"]) == 1
+    assert "DOCMIND_AUTH_SECRET" in capsys.readouterr().err

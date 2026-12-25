@@ -114,6 +114,12 @@ class ChunkStore:
     def _count(self, where: models.Filter) -> int:
         return self._client.count(self._collection, count_filter=where, exact=True).count
 
+    def is_up(self) -> bool:
+        try:
+            return self._client.collection_exists(self._collection)
+        except ApiException:
+            return False
+
     def delete(self, client: str, source: str) -> None:
         with _storage_errors(f"cannot delete {source}"):
             self._delete(client, source)

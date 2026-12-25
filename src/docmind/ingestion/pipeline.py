@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
+from threading import Lock
 
 from langchain_core.documents import Document
 
@@ -30,6 +31,9 @@ class IngestPipeline:
     def __init__(self, chunker: Chunker, store: ChunkStore) -> None:
         self._chunker = chunker
         self._store = store
+        # One document at a time: the PDF library is not thread-safe, and two versions of a
+        # document saved together could mix.
+        self._lock = Lock()
 
     def ingest_file(self, path: Path, info: DocumentInfo, source: str | None = None) -> Outcome:
         """`source` is the name used in citations. It defaults to the file name."""
@@ -53,11 +57,12 @@ class IngestPipeline:
         load: Callable[[], list[Document]],
     ) -> Outcome:
         version = self._version(content_hash, info)
-        if self._store.has_version(info.client, source, version):
-            return Outcome.UNCHANGED
-        chunks = self._chunker.transform_documents(load())
-        self._store.save(chunks, info, version)
-        return Outcome.SAVED
+        with self._lock:
+            if self._store.has_version(info.client, source, version):
+                return Outcome.UNCHANGED
+            chunks = self._chunker.transform_documents(load())
+            self._store.save(chunks, info, version)
+            return Outcome.SAVED
 
     def _version(self, content_hash: str, info: DocumentInfo) -> str:
         """Changes when anything that affects the stored chunks changes."""
@@ -72,11 +77,12 @@ class IngestPipeline:
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
-def open_pipeline(settings: Settings) -> IngestPipeline:
+def open_pipeline(settings: Settings, store: ChunkStore | None = None) -> IngestPipeline:
+    store = store or open_store(settings, *load_embeddings(settings))
     chunker = Chunker(
         load_token_counter(settings.embedding_model),
         settings.chunk_size,
         settings.chunk_overlap_percent,
         settings.heading_room,
     )
-    return IngestPipeline(chunker, open_store(settings, *load_embeddings(settings)))
+    return IngestPipeline(chunker, store)

@@ -1,0 +1,28 @@
+"""Questions about the caller's documents."""
+
+from typing import Annotated
+
+from fastapi import APIRouter
+from pydantic import BaseModel, StringConstraints
+
+from docmind.api.deps import LoggedIn, ServicesDep
+from docmind.domain import Access, Answer, Name, SearchFilter
+
+router = APIRouter(tags=["ask"])
+
+Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class AskRequest(BaseModel):
+    question: Question
+    # Optional limits. Who is asking comes from the token, never from here.
+    source: Name | None = None
+    doc_type: Name | None = None
+    tags: tuple[Name, ...] = ()
+
+
+@router.post("/ask")
+def ask(body: AskRequest, identity: LoggedIn, services: ServicesDep) -> Answer:
+    access = Access(client=identity.client, user=identity.user)
+    where = SearchFilter(source=body.source, doc_type=body.doc_type, tags=body.tags)
+    return services.rag.ask(body.question, access, where)

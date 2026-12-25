@@ -17,6 +17,10 @@ class EmbeddingError(DocMindError):
     """An embedding model could not be loaded."""
 
 
+class AuthError(DocMindError):
+    """A login token is missing, wrong or expired."""
+
+
 class StorageError(DocMindError):
     """The vector database could not be reached or used."""
 
