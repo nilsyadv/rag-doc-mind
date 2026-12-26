@@ -1,4 +1,4 @@
-"""Checks the model's citations against the sources it was given."""
+"""Checks the model's citations and links against the sources it was given."""
 
 import re
 from collections.abc import Sequence
@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from langchain_core.documents import Document
 
 from docmind.domain import NOT_FOUND, Answer, Citation, ModelAnswer
+from docmind.safety.injection import clean_links, clean_text
 from docmind.utils import place_of
 
 # [1] or [1, 2]
@@ -25,7 +26,9 @@ def check_citations(reply: ModelAnswer, chunks: Sequence[Document]) -> Answer:
         valid = [f"[{number}]" for number in numbers if 1 <= number <= len(chunks)]
         return f" {''.join(valid)}" if valid else ""
 
-    text = _MARKER.sub(keep_valid, reply.answer).strip()
+    # Links last, because a citation right after an address would look like part of it.
+    text = _MARKER.sub(keep_valid, clean_text(reply.answer))
+    text = clean_links(text, [clean_text(chunk.page_content) for chunk in chunks]).strip()
     citations = tuple(
         Citation(number=number, source=chunk.metadata["source"], place=place_of(chunk.metadata))
         for number, chunk in enumerate(chunks, start=1)
