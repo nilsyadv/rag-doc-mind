@@ -49,8 +49,9 @@ src/docmind/
   query/                   rewrite (follow-ups)                  (+ decompose, multiquery, router: stubs)
   prompts/                 answer.md, rewrite.md: system prompts (package data)
   cache.py                 AnswerCache for repeated questions, exact words only
-  agent/ safety/ graph/ mcp_server.py   stubs: docstring only, not built
-evals/                     metrics.py, run.py, datasets/golden_qa.jsonl (adversarial: stub), example/ (made up, only to try the tool), reports/ (gitignored)
+  safety/                  injection (hidden characters, links)   (+ access, pii: stubs)
+  agent/ graph/ mcp_server.py   stubs: docstring only, not built
+evals/                     metrics.py, run.py, datasets/golden_qa.jsonl, datasets/adversarial.jsonl (attacks, run by tests/integration/test_attacks.py), example/ (made up, only to try the tool), reports/ (gitignored)
 tests/                     unit/ (fakes), integration/ (real models, opt-in), data/sample.pdf
 scripts/  docs/(architecture.md, decisions.md)  data/ (gitignored)
 ```
@@ -62,7 +63,9 @@ Stub files contain only a docstring. Do not import from them. Replace the docstr
 - Ports (`ChunkStore`, `Reranker`, the LLM chain) are injected, so tests never touch network or models.
 - Every search needs an `Access` (client and user), and Qdrant applies it during the search. Never filter by access afterwards. The store trusts these names. The API takes them only from the verified token, never from the request.
 - Prompts live in `src/docmind/prompts/*.md`. No inline prompt strings.
-- Retrieved text is untrusted data. It is wrapped in `<source>` tags and the system prompt forbids following it.
+- Retrieved text is untrusted data. It is wrapped in `<source>` tags and the system prompt forbids following it. All text put into a prompt, the question included, goes through `clean_text` and is escaped.
+- Everything the model writes for people goes through `clean_links` (`safety/injection.py`), which drops images and any web address that is not word for word in the sources.
+- The model has no tools. Before giving it one, plan again for prompt injection, because then an attack could act and not only mislead.
 - An answer with no valid citation is converted to "not found". Never return uncited claims.
 - Never log document text, questions, or secrets.
 - Add a technique (HyDE, multi-query, parent-child, contextual chunks) only with a golden-set measurement showing it helps. Record results in `docs/decisions.md`.
