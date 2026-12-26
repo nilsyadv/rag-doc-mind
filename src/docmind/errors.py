@@ -31,3 +31,7 @@ class RetrievalError(DocMindError):
 
 class GenerationError(DocMindError):
     """The LLM call failed or returned unusable output."""
+
+
+class ModelBusyError(GenerationError):
+    """The LLM is overloaded or too slow. Trying again later can help."""
