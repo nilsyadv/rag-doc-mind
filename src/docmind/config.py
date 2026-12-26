@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # For each of at most two tries.
     llm_timeout_s: int = Field(default=30, ge=5)
 
+    # Answers kept in memory by the API for repeated questions. 0 turns this off.
+    answer_cache_size: int = Field(default=1000, ge=0)
+    answer_cache_hours: int = Field(default=24, ge=1)
+
     # Unprefixed because these are the names the providers' own tools already use.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     google_api_key: SecretStr | None = Field(default=None, validation_alias="GOOGLE_API_KEY")

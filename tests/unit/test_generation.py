@@ -164,7 +164,7 @@ def with_script(
     main: Script, backup: Script | None = None, pauses: list[float] | None = None
 ) -> Generator:
     pause = (pauses if pauses is not None else []).append
-    return Generator(RunnableLambda(main), RunnableLambda(backup) if backup else None, pause)
+    return Generator(RunnableLambda(main), RunnableLambda(backup) if backup else None, pause=pause)
 
 
 @pytest.mark.parametrize("error", BUSY, ids=lambda error: type(error).__name__)
