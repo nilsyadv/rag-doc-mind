@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, StringConstraints
 
 from docmind.api.deps import LoggedIn, ServicesDep
-from docmind.domain import Access, Answer, Name, SearchFilter
+from docmind.domain import Access, Answer, Name, SearchFilter, Turn
 
 router = APIRouter(tags=["ask"])
 
@@ -15,6 +15,8 @@ Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 
 class AskRequest(BaseModel):
     question: Question
+    # Earlier turns of this chat, oldest first. Only the last few are used, and none are stored.
+    history: tuple[Turn, ...] = ()
     # Optional limits. Who is asking comes from the token, never from here.
     source: Name | None = None
     doc_type: Name | None = None
@@ -25,4 +27,4 @@ class AskRequest(BaseModel):
 def ask(body: AskRequest, identity: LoggedIn, services: ServicesDep) -> Answer:
     access = Access(client=identity.client, user=identity.user)
     where = SearchFilter(source=body.source, doc_type=body.doc_type, tags=body.tags)
-    return services.rag.ask(body.question, access, where)
+    return services.rag.ask(body.question, access, where, body.history)

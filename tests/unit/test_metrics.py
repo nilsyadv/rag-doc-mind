@@ -3,11 +3,11 @@ from typing import Any
 
 import pytest
 from evals.metrics import Question, Verdict, judge, mrr, rank_of, recall_at
-from evals.run import EvalError, check_places, read_questions
+from evals.run import EvalError, _without_follow_ups, check_places, read_questions
 from langchain_core.documents import Document
 from pydantic import ValidationError
 
-from docmind.domain import NOT_FOUND, Answer, Citation
+from docmind.domain import NOT_FOUND, Answer, Citation, Turn
 
 REFUNDS = Document("", metadata={"source": "a.docx", "heading": "Refunds"})
 LEAVE = Document("", metadata={"source": "a.docx", "heading": "Leave"})
@@ -102,6 +102,13 @@ def test_place_that_does_not_exist_is_reported(tmp_path: Path) -> None:
     for wrong in ({"source": "b.txt"}, {"source": "a.txt", "page": 1}):
         with pytest.raises(EvalError, match="no such place"):
             check_places([question(**wrong)], files)
+
+
+def test_follow_ups_are_left_out_without_the_answer_model() -> None:
+    follow_up = question(source="a.txt", history=[Turn(question="Before?")])
+    assert _without_follow_ups([question(source="a.txt"), follow_up]) == [question(source="a.txt")]
+    with pytest.raises(EvalError, match="eval-answers"):
+        _without_follow_ups([question(source=None), follow_up])
 
 
 def test_example_is_valid() -> None:

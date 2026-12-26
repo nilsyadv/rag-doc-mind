@@ -11,6 +11,7 @@ from qdrant_client import QdrantClient
 from docmind.domain import NOT_FOUND, Access, DocumentInfo, ModelAnswer, SearchFilter
 from docmind.generation.generator import Generator
 from docmind.index import ChunkStore
+from docmind.query.rewrite import Rewriter
 from docmind.rag import RagService
 from docmind.retrieval.rerank import Reranker
 from docmind.retrieval.retriever import Retriever
@@ -33,7 +34,11 @@ def test_only_chunks_the_user_may_read_reach_the_model() -> None:
         return {"raw": AIMessage(""), "parsed": parsed}
 
     reranker = Reranker(score=lambda _, texts: [1.0] * len(texts), min_relevance=0, limit=5)
-    service = RagService(Retriever(store, reranker, 20), Generator(RunnableLambda(model)))
+    service = RagService(
+        Retriever(store, reranker, 20),
+        Rewriter(RunnableLambda(model)),
+        Generator(RunnableLambda(model)),
+    )
 
     ravi = Access(client="acme", user="ravi")
     assert [c.source for c in service.ask("why?", ravi).citations] == ["open.pdf"]

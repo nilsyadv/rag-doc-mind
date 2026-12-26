@@ -15,6 +15,7 @@ from docmind.domain import NOT_FOUND, Access, Answer, DocumentInfo, ModelAnswer
 from docmind.errors import GenerationError
 from docmind.generation.generator import Generator, load_generator
 from docmind.index import ChunkStore
+from docmind.query.rewrite import Rewriter
 from docmind.rag import RagService
 from docmind.retrieval.rerank import Reranker
 from docmind.retrieval.retriever import Retriever
@@ -158,7 +159,9 @@ def test_access_and_document_changes_apply_at_once(model: CountingModel) -> None
     dense = DeterministicFakeEmbedding(size=8)
     store = ChunkStore(QdrantClient(":memory:"), "test", dense, FakeSparse())
     reranker = Reranker(score=lambda _, texts: [1.0] * len(texts), min_relevance=0, limit=5)
-    service = RagService(Retriever(store, reranker, 20), make_generator(model))
+    service = RagService(
+        Retriever(store, reranker, 20), Rewriter(RunnableLambda(model)), make_generator(model)
+    )
 
     def save(text: str, *users: str) -> None:
         info = DocumentInfo(client="acme", allowed_users=users or None)
