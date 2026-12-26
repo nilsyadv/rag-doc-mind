@@ -55,7 +55,7 @@ def _prepare_ingest(args: argparse.Namespace) -> Command:
     def run(settings: Settings) -> int:
         if args.name is not None:
             return _ingest_text(open_pipeline(settings), args.name, info)
-        files = _find_files([Path(path) for path in args.paths])
+        files = find_files([Path(path) for path in args.paths])
         return _ingest_files(open_pipeline(settings), files, info)
 
     return run
@@ -152,7 +152,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _find_files(paths: list[Path]) -> dict[str, Path]:
+def find_files(paths: list[Path]) -> dict[str, Path]:
     """Files by the name to cite. Those in a folder are named by their path inside it."""
     files: dict[str, Path] = {}
     for path in paths:
