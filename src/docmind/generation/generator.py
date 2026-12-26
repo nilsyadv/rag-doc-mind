@@ -10,6 +10,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
 
+from docmind.cache import AnswerCache, cache_key
 from docmind.config import Settings
 from docmind.domain import NOT_FOUND, Answer, ModelAnswer
 from docmind.errors import ConfigError, GenerationError, ModelBusyError
@@ -41,16 +42,23 @@ class Generator:
         self,
         model: StructuredModel,
         backup: StructuredModel | None = None,
+        cache: AnswerCache | None = None,
         pause: Callable[[float], None] = time.sleep,
     ) -> None:
         """Models return the raw message as `raw` and the ModelAnswer, or None, as `parsed`."""
         self._model = model
         self._backup = backup
+        self._cache = cache
         self._pause = pause
 
     def answer(self, question: str, chunks: Sequence[Document]) -> Answer:
         if not chunks:
             return NOT_FOUND
+        key = cache_key(question, chunks)
+        if self._cache and (saved := self._cache.get(key)):
+            log.info("question_answered", answered_by="cache", found=saved.found)
+            return saved
+
         answered_by, reply = self._ask(build_messages(question, chunks))
         raw, parsed = reply["raw"], reply["parsed"]
         details = raw.response_metadata
@@ -69,6 +77,9 @@ class Generator:
             input_tokens=usage.get("input_tokens"),
             output_tokens=usage.get("output_tokens"),
         )
+        # A backup's answer is not kept, so the main model answers once it is free again.
+        if self._cache and answered_by == "main":
+            self._cache.put(key, answer)
         return answer
 
     def _ask(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any]]:
@@ -108,9 +119,11 @@ def load_generator(settings: Settings) -> Generator:
     if settings.llm_model_name is None:
         raise ConfigError(f"set DOCMIND_LLM_MODEL in .env to use {settings.llm_provider}")
     backup = settings.llm_backup_model
+    size, lifetime_s = settings.answer_cache_size, settings.answer_cache_hours * 3600
     return Generator(
         _structured(_load_model(settings, settings.llm_model_name)),
         _structured(_load_model(settings, backup)) if backup else None,
+        AnswerCache(size, lifetime_s) if size else None,
     )
 
 
