@@ -1,16 +1,18 @@
 """Asks the configured answer model, and accepts only a complete, well-formed reply."""
 
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from langchain_core.documents import Document
+from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
 
 from docmind.config import Settings
 from docmind.domain import NOT_FOUND, Answer, ModelAnswer
-from docmind.errors import ConfigError, GenerationError
+from docmind.errors import ConfigError, GenerationError, ModelBusyError
 from docmind.generation.citations import check_citations
 from docmind.generation.context import build_messages
 from docmind.logging import get_logger
@@ -19,8 +21,7 @@ log = get_logger(__name__)
 
 # Models may think before they answer, and that counts towards this limit.
 _MAX_TOKENS = 16_000
-_TIMEOUT_S = 120
-_MAX_RETRIES = 2
+_PAUSE_S = 2
 
 # How providers say that a reply was refused, cut off or does not match the format.
 _BAD_ENDINGS = {
@@ -36,18 +37,21 @@ type StructuredModel = Runnable[list[BaseMessage], dict[str, Any]]
 
 
 class Generator:
-    def __init__(self, model: StructuredModel) -> None:
-        """`model` returns the raw message as `raw` and the ModelAnswer, or None, as `parsed`."""
+    def __init__(
+        self,
+        model: StructuredModel,
+        backup: StructuredModel | None = None,
+        pause: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """Models return the raw message as `raw` and the ModelAnswer, or None, as `parsed`."""
         self._model = model
+        self._backup = backup
+        self._pause = pause
 
     def answer(self, question: str, chunks: Sequence[Document]) -> Answer:
         if not chunks:
             return NOT_FOUND
-        try:
-            reply = self._model.invoke(build_messages(question, chunks))
-        except Exception as err:  # the providers' libraries share no base class
-            raise GenerationError(f"the answer model failed ({type(err).__name__})") from err
-
+        answered_by, reply = self._ask(build_messages(question, chunks))
         raw, parsed = reply["raw"], reply["parsed"]
         details = raw.response_metadata
         ending = str(details.get("stop_reason") or details.get("finish_reason") or "").lower()
@@ -58,6 +62,7 @@ class Generator:
         usage = raw.usage_metadata or {}
         log.info(
             "question_answered",
+            answered_by=answered_by,
             found=answer.found,
             model_found=parsed.found,
             citations=len(answer.citations),
@@ -66,27 +71,66 @@ class Generator:
         )
         return answer
 
+    def _ask(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any]]:
+        """Try twice at most: the backup second, or the same model again without one."""
+        try:
+            return "main", _call("answer model", self._model, messages)
+        except ModelBusyError:
+            if self._backup:
+                return "backup", _call("backup answer model", self._backup, messages)
+            self._pause(_PAUSE_S)
+            return "main", _call("answer model", self._model, messages)
+
+
+def _call(name: str, model: StructuredModel, messages: list[BaseMessage]) -> dict[str, Any]:
+    try:
+        return model.invoke(messages)
+    except Exception as err:  # not every library error is a ModelError
+        kind = type(err).__name__
+        if _is_temporary(err):
+            log.warning("answer_model_busy", model=name, error=kind)
+            raise ModelBusyError("the answer model is busy, try again in a minute") from err
+        if isinstance(err, ModelError):
+            raise GenerationError(
+                f"the {name} rejected the request, check the key and model name ({kind})"
+            ) from err
+        raise GenerationError(f"the {name} failed ({kind})") from err
+
+
+def _is_temporary(err: Exception) -> bool:
+    if isinstance(err, ModelError):
+        return err.is_retryable
+    # Gemini's library lets timeouts through as errors of its HTTP library, httpx or httpx2.
+    return any(base.__name__ == "TransportError" for base in type(err).__mro__)
+
 
 def load_generator(settings: Settings) -> Generator:
-    # Newer Claude models reject the forced tool call that LangChain uses by default.
-    model = _load_model(settings).with_structured_output(
-        ModelAnswer, method="json_schema", include_raw=True
+    if settings.llm_model_name is None:
+        raise ConfigError(f"set DOCMIND_LLM_MODEL in .env to use {settings.llm_provider}")
+    backup = settings.llm_backup_model
+    return Generator(
+        _structured(_load_model(settings, settings.llm_model_name)),
+        _structured(_load_model(settings, backup)) if backup else None,
     )
-    return Generator(model)  # type: ignore[arg-type]  # typed for the case without include_raw
 
 
-def _load_model(settings: Settings) -> BaseChatModel:
+def _structured(model: BaseChatModel) -> StructuredModel:
+    # Newer Claude models reject the forced tool call that LangChain uses by default.
+    structured = model.with_structured_output(ModelAnswer, method="json_schema", include_raw=True)
+    return structured  # type: ignore[return-value]  # typed for the case without include_raw
+
+
+def _load_model(settings: Settings, name: str) -> BaseChatModel:
     provider, key = settings.llm_provider, settings.llm_api_key
     if key is None:
         raise ConfigError(f"set {settings.llm_api_key_name} in .env to use {provider}")
-    if settings.llm_model_name is None:
-        raise ConfigError(f"set DOCMIND_LLM_MODEL in .env to use {provider}")
     options: dict[str, Any] = {
-        "model": settings.llm_model_name,
+        "model": name,
         "api_key": key,
         "max_tokens": _MAX_TOKENS,
-        "timeout": _TIMEOUT_S,
-        "max_retries": _MAX_RETRIES,
+        "timeout": settings.llm_timeout_s,
+        # Generator does the second try. The library's own would add to the wait.
+        "max_retries": 0,
     }
     # Imported here because each client installs only the library it uses.
     try:

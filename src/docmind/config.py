@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     llm_provider: LlmProvider = "claude"
     # Only Claude has a default. Other providers need a model name.
     llm_model: str | None = None
+    # Tried once when the main model is busy. Same provider and key, so no other company
+    # receives document text.
+    llm_backup_model: str | None = None
+    # For each of at most two tries.
+    llm_timeout_s: int = Field(default=30, ge=5)
 
     # Unprefixed because these are the names the providers' own tools already use.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")

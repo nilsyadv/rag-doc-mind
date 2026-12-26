@@ -8,6 +8,7 @@ import pytest
 from fakes import FakeSparse
 from fastapi.testclient import TestClient
 from langchain_core.embeddings import DeterministicFakeEmbedding
+from langchain_core.exceptions import ModelAPIError, ModelAuthenticationError
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from qdrant_client import QdrantClient
@@ -39,11 +40,11 @@ class FakeLlm:
 
     def __init__(self) -> None:
         self.sent: list[str] = []
-        self.broken = False
+        self.error: Exception | None = None
 
     def __call__(self, messages: list[Any]) -> dict[str, Any]:
-        if self.broken:
-            raise RuntimeError("secret details")
+        if self.error:
+            raise self.error
         self.sent.append(messages[1].content)
         parsed = ModelAnswer(found=True, answer="Yes. [1]", confidence="high", citations=[1])
         return {"raw": AIMessage(""), "parsed": parsed}
@@ -67,7 +68,9 @@ def api(store: ChunkStore, llm: FakeLlm) -> TestClient:
         auth=AUTH,
         store=store,
         pipeline=IngestPipeline(Chunker(lambda t: len(t.split()), 50, 20, 0), store),
-        rag=RagService(Retriever(store, reranker, 20), Generator(RunnableLambda(llm))),
+        rag=RagService(
+            Retriever(store, reranker, 20), Generator(RunnableLambda(llm), pause=lambda _: None)
+        ),
         max_upload_bytes=5000,
     )
     return TestClient(create_app(services), raise_server_exceptions=False)
@@ -227,10 +230,11 @@ def test_failures_do_not_reveal_details(
     api: TestClient, llm: FakeLlm, store: ChunkStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     upload(api)
-    llm.broken = True
+    llm.error = ModelAuthenticationError("secret key")
     response = CALLS[3](api, login())
     assert response.status_code == 502
     assert "secret" not in response.text
+    assert "key" not in response.text
 
     def fail(*_: object, **__: object) -> None:
         raise StorageError("secret address")
@@ -239,6 +243,15 @@ def test_failures_do_not_reveal_details(
     response = CALLS[3](api, login())
     assert response.status_code == 503
     assert "secret" not in response.text
+
+
+def test_busy_model_asks_the_caller_to_wait(api: TestClient, llm: FakeLlm) -> None:
+    upload(api)
+    llm.error = ModelAPIError("secret details")
+    response = CALLS[3](api, login())
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "60"
+    assert response.json() == {"detail": "the answer model is busy, try again in a minute"}
 
 
 def test_health_needs_no_token(

@@ -11,7 +11,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from docmind.api.deps import Services, load_services
 from docmind.api.routes import ask, documents, health
 from docmind.config import get_settings
-from docmind.errors import DocMindError, GenerationError, IngestionError, StorageError
+from docmind.errors import (
+    DocMindError,
+    GenerationError,
+    IngestionError,
+    ModelBusyError,
+    StorageError,
+)
 from docmind.logging import configure_logging, get_logger
 
 log = get_logger(__name__)
@@ -36,15 +42,19 @@ def create_app(services: Services | None = None) -> FastAPI:
 
 async def _on_error(_request: Request, err: Exception) -> JSONResponse:
     code, detail = status.HTTP_500_INTERNAL_SERVER_ERROR, "something went wrong"
+    headers: dict[str, str] = {}
     match err:
         case IngestionError():  # written for the person who sent the document
             code, detail = status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)
+        case ModelBusyError():
+            code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, str(err)
+            headers["Retry-After"] = "60"
         case GenerationError():
             code, detail = status.HTTP_502_BAD_GATEWAY, "the answer model is unavailable"
         case StorageError():
             code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, "the document store is unavailable"
     log.warning("request_failed", error=type(err).__name__, reason=str(err))
-    return JSONResponse({"detail": detail}, code)
+    return JSONResponse({"detail": detail}, code, headers)
 
 
 class BodyLimit:

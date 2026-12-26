@@ -4,12 +4,19 @@ from typing import Any
 
 import pytest
 from langchain_core.documents import Document
+from langchain_core.exceptions import (
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelNotFoundError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableLambda
 
 from docmind.config import Settings
 from docmind.domain import NOT_FOUND, Citation, ModelAnswer
-from docmind.errors import ConfigError, GenerationError
+from docmind.errors import ConfigError, GenerationError, ModelBusyError
 from docmind.generation.citations import check_citations
 from docmind.generation.context import build_messages
 from docmind.generation.generator import Generator, load_generator
@@ -130,6 +137,76 @@ def test_failed_call_is_reported_without_its_content() -> None:
     with pytest.raises(GenerationError) as caught:
         generator(fail).answer("How long?", CHUNKS)
     assert str(caught.value) == "the answer model failed (ValueError)"
+
+
+# Shaped like the errors of httpx, which Gemini's library lets through.
+TransportError = type("TransportError", (Exception,), {})
+Timeout = type("ReadTimeout", (TransportError,), {})
+BUSY = [ModelAPIError(), ModelRateLimitError(), ModelTimeoutError(), Timeout()]
+
+
+class Script:
+    """A model that gives these results in turn, and counts its calls."""
+
+    def __init__(self, *results: ModelAnswer | Exception) -> None:
+        self.calls = 0
+        self._results = results
+
+    def __call__(self, _: object) -> dict[str, Any]:
+        result = self._results[self.calls]
+        self.calls += 1
+        if isinstance(result, Exception):
+            raise result
+        return {"raw": AIMessage(""), "parsed": result}
+
+
+def with_script(
+    main: Script, backup: Script | None = None, pauses: list[float] | None = None
+) -> Generator:
+    pause = (pauses if pauses is not None else []).append
+    return Generator(RunnableLambda(main), RunnableLambda(backup) if backup else None, pause)
+
+
+@pytest.mark.parametrize("error", BUSY, ids=lambda error: type(error).__name__)
+def test_busy_model_is_tried_once_more_after_a_pause(error: Exception) -> None:
+    main, pauses = Script(error, reply()), list[float]()
+    assert with_script(main, pauses=pauses).answer("How long?", CHUNKS).found
+    assert main.calls == 2
+    assert len(pauses) == 1
+
+
+def test_backup_answers_at_once_when_the_main_model_is_busy() -> None:
+    main, backup, pauses = Script(ModelAPIError()), Script(reply()), list[float]()
+    assert with_script(main, backup, pauses).answer("How long?", CHUNKS).found
+    assert (main.calls, backup.calls, pauses) == (1, 1, [])
+
+
+def test_backup_is_not_used_when_the_main_model_answers() -> None:
+    backup = Script()
+    assert with_script(Script(reply()), backup).answer("How long?", CHUNKS).found
+    assert backup.calls == 0
+
+
+@pytest.mark.parametrize("has_backup", [True, False])
+def test_two_busy_tries_ask_the_user_to_wait(has_backup: bool) -> None:
+    main = Script(ModelAPIError(), ModelAPIError())
+    backup = Script(ModelAPIError()) if has_backup else None
+    with pytest.raises(ModelBusyError, match="try again in a minute"):
+        with_script(main, backup).answer("How long?", CHUNKS)
+    assert main.calls + (backup.calls if backup else 0) == 2
+
+
+def test_rejected_request_is_not_tried_again() -> None:
+    main, backup = Script(ModelAuthenticationError()), Script(reply())
+    with pytest.raises(GenerationError, match="check the key and model name") as caught:
+        with_script(main, backup).answer("How long?", CHUNKS)
+    assert not isinstance(caught.value, ModelBusyError)
+    assert (main.calls, backup.calls) == (1, 0)
+
+
+def test_wrong_backup_name_is_reported_as_the_backup() -> None:
+    with pytest.raises(GenerationError, match="the backup answer model rejected"):
+        with_script(Script(ModelAPIError()), Script(ModelNotFoundError())).answer("?", CHUNKS)
 
 
 def test_question_and_document_text_are_not_logged(capfd: pytest.CaptureFixture[str]) -> None:
