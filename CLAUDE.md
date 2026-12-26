@@ -29,7 +29,7 @@ Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single proc
 ## Pipeline
 
 ingest: sha256 file -> skip if Qdrant already holds this version (content, users, type, tags, chunk settings; raise `_FORMAT` in pipeline.py when loading or chunking code changes) -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading and always contain it) -> stable uuid5 chunk ids -> embed dense and BM25 -> upsert with client, allowed users, upload date, type and tags -> delete the source's old chunks.
-ask: hybrid search top 20 -> cross-encoder rerank (adds `relevance`, 0 to 1) -> drop below `min_relevance` -> top 5 -> answer model structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent. A busy or slow model gets one more try (`DOCMIND_LLM_BACKUP_MODEL` if set, same provider), then `ModelBusyError` (API: 503 with `Retry-After`). A rejected request is not tried again. The API keeps checked answers in memory (`cache.py`), keyed by the question's words and the exact chunks sent. Search always runs first with the user's access, so never look in the cache before it.
+ask: a follow-up is first rewritten as a full question (`query/rewrite.py`, last 3 turns; a first question is not) -> hybrid search top 20 -> cross-encoder rerank (adds `relevance`, 0 to 1) -> drop below `min_relevance` -> top 5 -> answer model structured output (`found`, `answer`, `confidence`, `citations`) -> citations validated against the chunks sent. A busy or slow model gets one more try (`DOCMIND_LLM_BACKUP_MODEL` if set, same provider), then `ModelBusyError` (API: 503 with `Retry-After`). A rejected request is not tried again. The API keeps checked answers in memory (`cache.py`), keyed by the question's words and the exact chunks sent. Search always runs first with the user's access, so never look in the cache before it. The caller sends the chat as `history` with each question. DocMind stores none, uses it only for rewriting, and never as a source.
 
 api: JWT (HS256) in `Authorization: Bearer` -> client, user and role come only from the token -> `reader` can ask, `editor` can also add and delete. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
 
@@ -44,11 +44,12 @@ src/docmind/
   cli.py
   ingestion/               loader, chunker, pipeline   (+ ocr, contextual: stubs)
   retrieval/               retriever, rerank                     (+ mmr, filters: stubs)
-  generation/              context, generator, citations
+  generation/              context, model (calls the LLM, second try, backup), generator, citations
   api/                     app.py, auth.py, deps.py, routes/(ask, documents, health; feedback stub)
-  prompts/answer.md        system prompt (package data)
+  query/                   rewrite (follow-ups)                  (+ decompose, multiquery, router: stubs)
+  prompts/                 answer.md, rewrite.md: system prompts (package data)
   cache.py                 AnswerCache for repeated questions, exact words only
-  query/ agent/ safety/ graph/ mcp_server.py   stubs: docstring only, not built
+  agent/ safety/ graph/ mcp_server.py   stubs: docstring only, not built
 evals/                     metrics.py, run.py, datasets/golden_qa.jsonl (adversarial: stub), example/ (made up, only to try the tool), reports/ (gitignored)
 tests/                     unit/ (fakes), integration/ (real models, opt-in), data/sample.pdf
 scripts/  docs/(architecture.md, decisions.md)  data/ (gitignored)
@@ -65,4 +66,4 @@ Stub files contain only a docstring. Do not import from them. Replace the docstr
 - An answer with no valid citation is converted to "not found". Never return uncited claims.
 - Never log document text, questions, or secrets.
 - Add a technique (HyDE, multi-query, parent-child, contextual chunks) only with a golden-set measurement showing it helps. Record results in `docs/decisions.md`.
-- Out of scope for now: OCR for scanned PDFs, conversation memory, query rewriting, GraphRAG, semantic cache.
+- Out of scope for now: OCR for scanned PDFs, chats stored on the server, rewriting of first questions, GraphRAG, semantic cache.

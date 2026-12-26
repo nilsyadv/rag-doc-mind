@@ -42,6 +42,15 @@ class SearchFilter(_Value):
     uploaded_to: AwareDatetime | None = None
 
 
+class Turn(_Value):
+    """An earlier question and its answer, as the caller remembers them. Not checked."""
+
+    # When the reply had a `question`, send that one, because it makes sense alone.
+    question: Name
+    # Empty when nothing was found.
+    answer: str = ""
+
+
 Confidence = Literal["high", "medium", "low"]
 
 
@@ -66,6 +75,8 @@ class Answer(_Value):
     """A checked answer. When found, it has text and at least one citation."""
 
     found: bool
+    # How a follow-up was understood. None when the question was searched as asked.
+    question: str | None = None
     text: str = ""
     confidence: Confidence | None = None
     citations: tuple[Citation, ...] = ()

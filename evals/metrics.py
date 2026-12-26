@@ -7,7 +7,7 @@ from typing import Self
 from langchain_core.documents import Document
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from docmind.domain import Answer, Name
+from docmind.domain import Answer, Name, Turn
 
 
 class Question(BaseModel):
@@ -17,6 +17,8 @@ class Question(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     question: Name
+    # Earlier turns, when the question is a follow-up. Needs the answer model.
+    history: tuple[Turn, ...] = ()
     # Where the answer is. None means the documents do not answer the question.
     source: Name | None
     # For PDFs, and for DOCX. Text files have neither, so the whole file counts.

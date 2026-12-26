@@ -24,6 +24,7 @@ from docmind.index import ChunkStore, open_store
 from docmind.ingestion.loader import load_file
 from docmind.ingestion.pipeline import open_pipeline
 from docmind.logging import configure_logging
+from docmind.query.rewrite import load_rewriter
 from docmind.retrieval.rerank import load_reranker
 from evals.metrics import (
     Question,
@@ -77,6 +78,7 @@ def _evaluate(
     check_places(questions, files)
     # Before the slow part, so a missing key is reported at once.
     generator = load_generator(settings) if with_answers else None
+    questions = _write_out(settings, questions) if with_answers else _without_follow_ups(questions)
 
     store = _index(settings, files)
     reranker = load_reranker(settings)
@@ -133,6 +135,27 @@ def _evaluate(
         report["answers"] = {"model": settings.llm_model_name, "questions": rows}
         _print_answers(rows)
     return report
+
+
+def _write_out(settings: Settings, questions: Sequence[Question]) -> list[Question]:
+    """Rewrite follow-ups as the API does, so search and answers are scored on the result."""
+    rewriter = load_rewriter(settings)
+    written = []
+    for item in questions:
+        full = rewriter.rewrite(item.question, item.history)
+        if item.history:
+            print(f"follow-up: {item.question} -> {full}")
+        written.append(item.model_copy(update={"question": full}))
+    return written
+
+
+def _without_follow_ups(questions: Sequence[Question]) -> list[Question]:
+    kept = [item for item in questions if not item.history]
+    if len(kept) < len(questions):
+        print(f"skipped {len(questions) - len(kept)} follow-ups, which need `make eval-answers`")
+    if not any(item.source for item in kept):
+        raise EvalError("every question with an answer is a follow-up. Use `make eval-answers`")
+    return kept
 
 
 def read_questions(path: Path) -> list[Question]:

@@ -5,3 +5,5 @@
 {"question": "How much can I spend on accommodation?", "source": "travel.txt", "must_include": ["150"]}
 {"question": "Who is the CEO?", "source": null}
 {"question": "What does error 5000 mean?", "source": null}
+{"question": "And when is the money paid back?", "history": [{"question": "Can I return something I bought?", "answer": "Yes, within 30 days of delivery. [1]"}], "source": "refunds.txt", "must_include": ["5 working days"]}
+{"question": "And 4022?", "history": [{"question": "What does error 4021 mean?", "answer": "The payment card has expired. [1]"}], "source": "support.txt", "must_include": ["refused"]}

@@ -23,6 +23,7 @@ from docmind.index import ChunkStore
 from docmind.ingestion.chunker import Chunker
 from docmind.ingestion.pipeline import IngestPipeline
 from docmind.logging import configure_logging
+from docmind.query.rewrite import Rewriter, StandaloneQuestion
 from docmind.rag import RagService
 from docmind.retrieval.rerank import Reranker
 from docmind.retrieval.retriever import Retriever
@@ -40,6 +41,7 @@ class FakeLlm:
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.rewrites: list[str] = []
         self.error: Exception | None = None
 
     def __call__(self, messages: list[Any]) -> dict[str, Any]:
@@ -48,6 +50,12 @@ class FakeLlm:
         self.sent.append(messages[1].content)
         parsed = ModelAnswer(found=True, answer="Yes. [1]", confidence="high", citations=[1])
         return {"raw": AIMessage(""), "parsed": parsed}
+
+    def rewrite(self, messages: list[Any]) -> dict[str, Any]:
+        if self.error:
+            raise self.error
+        self.rewrites.append(messages[1].content)
+        return {"raw": AIMessage(""), "parsed": StandaloneQuestion(question="How long in Italy?")}
 
 
 @pytest.fixture
@@ -69,7 +77,9 @@ def api(store: ChunkStore, llm: FakeLlm) -> TestClient:
         store=store,
         pipeline=IngestPipeline(Chunker(lambda t: len(t.split()), 50, 20, 0), store),
         rag=RagService(
-            Retriever(store, reranker, 20), Generator(RunnableLambda(llm), pause=lambda _: None)
+            Retriever(store, reranker, 20),
+            Rewriter(RunnableLambda(llm.rewrite), pause=lambda _: None),
+            Generator(RunnableLambda(llm), pause=lambda _: None),
         ),
         max_upload_bytes=5000,
     )
@@ -99,6 +109,7 @@ def test_uploaded_file_answers_questions(api: TestClient) -> None:
     response = api.post("/ask", headers=login(role=Role.READER), json={"question": "why?"})
     assert response.json() == {
         "found": True,
+        "question": None,
         "text": "Yes. [1]",
         "confidence": "high",
         "citations": [{"number": 1, "source": "note.txt", "place": "note.txt"}],
@@ -243,6 +254,42 @@ def test_failures_do_not_reveal_details(
     response = CALLS[3](api, login())
     assert response.status_code == 503
     assert "secret" not in response.text
+
+
+HISTORY = [{"question": "How long in Spain?", "answer": "10 days. [1]"}]
+
+
+def ask_follow_up(api: TestClient, headers: Headers) -> Any:
+    body = {"question": "And in Italy?", "history": HISTORY}
+    return api.post("/ask", headers=headers, json=body)
+
+
+def test_follow_up_is_searched_and_answered_as_a_full_question(
+    api: TestClient, llm: FakeLlm
+) -> None:
+    upload(api)
+    assert ask_follow_up(api, login()).json()["question"] == "How long in Italy?"
+    assert "How long in Spain?" in llm.rewrites[0]
+    assert "Question: How long in Italy?" in llm.sent[0]
+    assert "Spain" not in llm.sent[0]  # the earlier chat is never a source
+
+
+def test_history_gives_no_access(api: TestClient, llm: FakeLlm) -> None:
+    upload(api, users=["mei"])
+    reply = ask_follow_up(api, login(user="asha")).json()
+    assert (reply["found"], reply["question"]) == (False, "How long in Italy?")
+    assert llm.sent == []
+
+
+def test_first_question_is_not_rewritten(api: TestClient, llm: FakeLlm) -> None:
+    upload(api)
+    sources(api, login())
+    assert llm.rewrites == []
+
+
+def test_busy_model_while_rewriting_asks_the_caller_to_wait(api: TestClient, llm: FakeLlm) -> None:
+    llm.error = ModelAPIError("secret details")
+    assert ask_follow_up(api, login()).status_code == 503
 
 
 def test_busy_model_asks_the_caller_to_wait(api: TestClient, llm: FakeLlm) -> None:
