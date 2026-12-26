@@ -5,7 +5,7 @@ from typing import Any
 
 import jwt
 import pytest
-from fakes import FakeSparse
+from fakes import FakeSparse, supported_answer
 from fastapi.testclient import TestClient
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.exceptions import ModelAPIError, ModelAuthenticationError
@@ -16,7 +16,6 @@ from qdrant_client import QdrantClient
 from docmind.api.app import create_app
 from docmind.api.auth import Identity, Role, TokenAuth
 from docmind.api.deps import Services
-from docmind.domain import ModelAnswer
 from docmind.errors import ConfigError, StorageError
 from docmind.generation.generator import Generator
 from docmind.index import ChunkStore
@@ -48,7 +47,7 @@ class FakeLlm:
         if self.error:
             raise self.error
         self.sent.append(messages[1].content)
-        parsed = ModelAnswer(found=True, answer="Yes. [1]", confidence="high", citations=[1])
+        parsed = supported_answer(messages)
         return {"raw": AIMessage(""), "parsed": parsed}
 
     def rewrite(self, messages: list[Any]) -> dict[str, Any]:
@@ -111,8 +110,11 @@ def test_uploaded_file_answers_questions(api: TestClient) -> None:
         "found": True,
         "question": None,
         "text": "Yes. [1]",
+        "partial": False,
         "confidence": "high",
-        "citations": [{"number": 1, "source": "note.txt", "place": "note.txt"}],
+        "citations": [
+            {"number": 1, "source": "note.txt", "place": "note.txt", "quotes": ["Some text."]}
+        ],
     }
 
 

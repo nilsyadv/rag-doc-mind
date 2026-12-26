@@ -15,9 +15,8 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableLambda
 
 from docmind.config import Settings
-from docmind.domain import NOT_FOUND, Citation, ModelAnswer
+from docmind.domain import NOT_FOUND, Citation, ModelAnswer, Quote, Statement
 from docmind.errors import ConfigError, GenerationError, ModelBusyError
-from docmind.generation.citations import check_citations
 from docmind.generation.context import build_messages
 from docmind.generation.generator import Generator, load_generator
 
@@ -28,9 +27,10 @@ CHUNKS = [
 
 
 def reply(
-    text: str = "Within 30 days. [1]", citations: tuple[int, ...] = (1,), found: bool = True
+    text: str = "Within 30 days.", quote: str = "Return within 30 days.", found: bool = True
 ) -> ModelAnswer:
-    return ModelAnswer(found=found, answer=text, confidence="high", citations=list(citations))
+    statement = Statement(text=text, quotes=[Quote(source=1, quote=quote)])
+    return ModelAnswer(found=found, statements=[statement], partial=False, confidence="high")
 
 
 class FakeModel:
@@ -73,7 +73,14 @@ def test_answer_keeps_its_citations() -> None:
     assert answer.found
     assert answer.text == "Within 30 days. [1]"
     assert answer.confidence == "high"
-    assert answer.citations == (Citation(number=1, source="a.docx", place="a.docx, Refunds"),)
+    assert answer.citations == (
+        Citation(
+            number=1,
+            source="a.docx",
+            place="a.docx, Refunds",
+            quotes=("Return within 30 days.",),
+        ),
+    )
 
 
 def test_model_is_not_called_without_chunks() -> None:
@@ -81,39 +88,6 @@ def test_model_is_not_called_without_chunks() -> None:
         raise AssertionError("the model must not be called")
 
     assert generator(fail).answer("How long?", []) == NOT_FOUND
-
-
-@pytest.mark.parametrize(
-    ("text", "listed", "expected_text", "expected_numbers"),
-    [
-        ("Yes. [1] No. [7]", (1, 7), "Yes. [1] No.", [1]),
-        ("Yes. [1, 2]", (1, 2), "Yes. [1][2]", [1, 2]),
-        ("Yes. [2, 9]", (2, 9), "Yes. [2]", [2]),
-        ("Yes. [2]", (), "Yes. [2]", [2]),
-        ("Yes.", (2, 0, -1), "Yes.", [2]),
-    ],
-    ids=["one invalid", "pair", "pair with invalid", "only in text", "only in list"],
-)
-def test_only_real_sources_stay_cited(
-    text: str, listed: tuple[int, ...], expected_text: str, expected_numbers: list[int]
-) -> None:
-    answer = check_citations(reply(text, listed), CHUNKS)
-    assert answer.text == expected_text
-    assert [citation.number for citation in answer.citations] == expected_numbers
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        reply("Trust me.", ()),
-        reply("Trust me. [3]", (3,)),
-        reply(" ", (1,)),
-        reply("I think so. [1]", (1,), found=False),
-    ],
-    ids=["no citation", "invented source", "empty text", "model says not found"],
-)
-def test_unsupported_answer_becomes_not_found(bad: ModelAnswer) -> None:
-    assert check_citations(bad, CHUNKS) == NOT_FOUND
 
 
 @pytest.mark.parametrize(

@@ -217,12 +217,22 @@ def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
 def test_ask_prints_the_answer_and_its_sources(
     service: FakeService, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    citation = Citation(number=2, source="a.pdf", place="a.pdf, page 4")
+    citation = Citation(number=2, source="a.pdf", place="a.pdf, page 4", quotes=("Yes, it is.",))
     service.reply = Answer(found=True, text="Yes. [2]", confidence="high", citations=(citation,))
     assert main(["ask", "why?", "--client", "acme", "--user", "asha", "--tag", "hr"]) == 0
-    assert capsys.readouterr().out == "Yes. [2]\n\nSources\n[2] a.pdf, page 4\n"
+    assert capsys.readouterr().out == (
+        'Yes. [2]\n\nSources\n[2] a.pdf, page 4\n    "Yes, it is."\n'
+    )
     asha = Access(client="acme", user="asha")
     assert service.calls == [("why?", asha, SearchFilter(tags=("hr",)))]
+
+
+def test_ask_says_when_the_answer_is_partial(
+    service: FakeService, capsys: pytest.CaptureFixture[str]
+) -> None:
+    service.reply = Answer(found=True, text="Yes. [2]", partial=True)
+    assert main(["ask", "why?", "--client", "acme", "--user", "asha"]) == 0
+    assert "answer only part of the question" in capsys.readouterr().out
 
 
 def test_ask_says_when_there_is_no_answer(

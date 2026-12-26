@@ -55,12 +55,22 @@ Confidence = Literal["high", "medium", "low"]
 
 
 # What the answer model returns, before any check. Its rules are in prompts/answer.md.
-# Not a docstring, because LangChain would send that to the model.
+# Not docstrings, because LangChain would send those to the model.
+class Quote(BaseModel):
+    source: int
+    quote: str
+
+
+class Statement(BaseModel):
+    text: str
+    quotes: list[Quote]
+
+
 class ModelAnswer(BaseModel):
     found: bool
-    answer: str
+    statements: list[Statement]
+    partial: bool
     confidence: Confidence
-    citations: list[int]
 
 
 class Citation(_Value):
@@ -69,6 +79,8 @@ class Citation(_Value):
     source: str
     # Shown to people, such as `report.pdf, pages 2-3`.
     place: str
+    # The words in the source that support the answer.
+    quotes: tuple[str, ...]
 
 
 class Answer(_Value):
@@ -78,6 +90,8 @@ class Answer(_Value):
     # How a follow-up was understood. None when the question was searched as asked.
     question: str | None = None
     text: str = ""
+    # The documents answer only part of the question.
+    partial: bool = False
     confidence: Confidence | None = None
     citations: tuple[Citation, ...] = ()
 
