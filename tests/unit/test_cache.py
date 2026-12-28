@@ -1,7 +1,7 @@
 from typing import Any
 
 import pytest
-from fakes import FakeSparse
+from fakes import FakeSparse, supported_answer
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.exceptions import ModelAPIError
@@ -11,7 +11,7 @@ from qdrant_client import QdrantClient
 
 from docmind.cache import AnswerCache, cache_key
 from docmind.config import Settings
-from docmind.domain import NOT_FOUND, Access, Answer, DocumentInfo, ModelAnswer
+from docmind.domain import NOT_FOUND, Access, Answer, DocumentInfo
 from docmind.errors import GenerationError
 from docmind.generation.generator import Generator, load_generator
 from docmind.index import ChunkStore
@@ -35,12 +35,12 @@ class CountingModel:
         self.ending = "end_turn"
         self.busy = False
 
-    def __call__(self, _: object) -> dict[str, Any]:
+    def __call__(self, messages: list[Any]) -> dict[str, Any]:
         self.calls += 1
         if self.busy:
             raise ModelAPIError
-        text = f"Answer {self.calls}. [1]"
-        parsed = ModelAnswer(found=self.found, answer=text, confidence="high", citations=[1])
+        text = f"Answer {'ABCD'[self.calls - 1]}."
+        parsed = supported_answer(messages, text, self.found)
         return {
             "raw": AIMessage("", response_metadata={"stop_reason": self.ending}),
             "parsed": parsed,
@@ -112,7 +112,7 @@ def test_unusable_reply_is_not_remembered(model: CountingModel) -> None:
     with pytest.raises(GenerationError):
         generator.answer("why?", [chunk()])
     model.ending = "end_turn"
-    assert generator.answer("why?", [chunk()]).text == "Answer 2. [1]"
+    assert generator.answer("why?", [chunk()]).text == "Answer B. [1]"
 
 
 def test_backup_answer_is_not_remembered(model: CountingModel) -> None:

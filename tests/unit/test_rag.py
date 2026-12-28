@@ -1,14 +1,14 @@
 from typing import Any
 
 import pytest
-from fakes import FakeSparse
+from fakes import FakeSparse, supported_answer
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from qdrant_client import QdrantClient
 
-from docmind.domain import NOT_FOUND, Access, DocumentInfo, ModelAnswer, SearchFilter
+from docmind.domain import NOT_FOUND, Access, DocumentInfo, SearchFilter
 from docmind.generation.generator import Generator
 from docmind.index import ChunkStore
 from docmind.query.rewrite import Rewriter
@@ -30,7 +30,7 @@ def test_only_chunks_the_user_may_read_reach_the_model() -> None:
 
     def model(messages: list[Any]) -> dict[str, Any]:
         sent.append(messages[1].content)
-        parsed = ModelAnswer(found=True, answer="Yes. [1]", confidence="high", citations=[1])
+        parsed = supported_answer(messages)
         return {"raw": AIMessage(""), "parsed": parsed}
 
     reranker = Reranker(score=lambda _, texts: [1.0] * len(texts), min_relevance=0, limit=5)

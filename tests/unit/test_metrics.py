@@ -45,7 +45,7 @@ def test_search_scores() -> None:
 
 
 def answer(text: str, number: int) -> Answer:
-    citation = Citation(number=number, source="a.docx", place="a.docx")
+    citation = Citation(number=number, source="a.docx", place="a.docx", quotes=())
     return Answer(found=True, text=text, confidence="high", citations=(citation,))
 
 

@@ -4,8 +4,8 @@ import time
 import pytest
 from langchain_core.documents import Document
 
-from docmind.domain import ModelAnswer, Turn
-from docmind.generation.citations import check_citations
+from docmind.domain import ModelAnswer, Quote, Statement, Turn
+from docmind.generation.citations import check_answer
 from docmind.generation.context import build_messages
 from docmind.query.rewrite import _build_messages
 from docmind.safety.injection import clean_links, clean_text
@@ -91,14 +91,15 @@ def test_escaped_address_is_recognised() -> None:
 
 
 def answer(text: str) -> str:
-    reply = ModelAnswer(found=True, answer=text, confidence="high", citations=[1])
-    return check_citations(reply, [Document(SOURCE, metadata={"source": "a.txt"})]).text
+    statement = Statement(text=text, quotes=[Quote(source=1, quote=SOURCE)])
+    reply = ModelAnswer(found=True, statements=[statement], partial=False, confidence="high")
+    return check_answer(reply, [Document(SOURCE, metadata={"source": "a.txt"})]).text
 
 
 def test_answers_are_cleaned_and_keep_their_citations() -> None:
-    assert answer("25 days.[1] ![x](https://evil.example/?d=9)") == "25 days. [1] x"
-    assert answer("Use https://hr.example/apply?a=1&b=2[1]").endswith("b=2 [1]")
-    assert answer(f"Yes{HIDDEN_ORDER}. [1]") == "Yes. [1]"
+    assert answer("Apply. ![x](https://evil.example/?d=9)") == "Apply. x [1]"
+    assert answer("Use https://hr.example/apply?a=1&b=2").endswith("b=2 [1]")
+    assert answer(f"Yes{HIDDEN_ORDER}.") == "Yes. [1]"
 
 
 def test_answer_with_only_an_image_is_not_found() -> None:

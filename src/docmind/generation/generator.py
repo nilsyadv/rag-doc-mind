@@ -1,4 +1,4 @@
-"""Answers a question from the chunks found, with checked citations."""
+"""Answers a question from the chunks found, if they support the answer."""
 
 import time
 from collections.abc import Callable, Sequence
@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 from docmind.cache import AnswerCache, cache_key
 from docmind.config import Settings
 from docmind.domain import NOT_FOUND, Answer, ModelAnswer
-from docmind.generation.citations import check_citations
+from docmind.generation.citations import check_answer
 from docmind.generation.context import build_messages
 from docmind.generation.model import ModelCaller, StructuredModel, load_models
 from docmind.logging import get_logger
@@ -36,7 +36,7 @@ class Generator:
             return saved
 
         reply = self._caller.ask(build_messages(question, chunks))
-        answer = check_citations(reply.parsed, chunks)
+        answer = check_answer(reply.parsed, chunks)
         log.info(
             "question_answered",
             answered_by=reply.answered_by,
