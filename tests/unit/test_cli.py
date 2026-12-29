@@ -302,3 +302,20 @@ def test_token_needs_a_secret(
     monkeypatch.setenv("DOCMIND_DATA_DIR", str(tmp_path))
     assert main(["token", "--client", "acme", "--user", "asha"]) == 1
     assert "DOCMIND_AUTH_SECRET" in capsys.readouterr().err
+
+
+def test_user_and_token_commands_are_recorded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DOCMIND_AUTH_SECRET", "s" * 32)
+    monkeypatch.setenv("DOCMIND_DATA_DIR", str(tmp_path))
+    main(["user", "--client", "ops", "--user", "root", "--role", "admin"])
+    main(["token", "--client", "ops", "--user", "root"])
+    main(["token", "--client", "ops", "--user", "nobody"])
+    lines = Accounts(tmp_path / "accounts.db").recorded(10)
+    assert [(line.user, line.action, line.target, line.status) for line in lines] == [
+        ("(terminal)", "create token", "ops/nobody", None),
+        ("(terminal)", "create token", "ops/root", 200),
+        ("(terminal)", "add or change user", "ops/root", 200),
+    ]
+    assert lines[2].details == {"role": "admin"}

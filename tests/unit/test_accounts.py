@@ -121,3 +121,18 @@ def test_a_client_can_have_its_own_limits(tmp_path: Path) -> None:
     assert accounts.limits("acme") == Limits(questions_per_minute=2, documents=3)
     with pytest.raises(ValueError, match="unknown"):
         accounts.change_limits("acme", {"client = 'x' --": 1})
+
+
+def test_old_lines_of_the_record_are_deleted(tmp_path: Path) -> None:
+    clock = Clock()
+    accounts = Accounts(tmp_path / "accounts.db", clock=clock, record_days=2)
+    accounts.start_action("acme", "asha", Role.EDITOR, "first").finish(204)
+    clock.time += 24 * 3600
+    accounts.start_action("acme", "asha", Role.EDITOR, "second", "x" * 1000)
+    clock.time += 24 * 3600
+    accounts.start_action("acme", "asha", Role.EDITOR, "third")
+    kept = accounts.recorded(10)
+    assert [line.action for line in kept] == ["third", "second"]
+    # Not finished, for example because the server stopped.
+    assert kept[1].status is None
+    assert kept[1].target == "x" * 300

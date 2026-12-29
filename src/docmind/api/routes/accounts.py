@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 
 from docmind.accounts import AccountName, Client, User
-from docmind.api.deps import ServicesDep, only_admins
+from docmind.api.deps import RecordDep, ServicesDep, only_admins
 from docmind.domain import Role
 
 router = APIRouter(prefix="/admin/clients", tags=["accounts"], dependencies=[Depends(only_admins)])
@@ -62,14 +62,16 @@ def list_clients(services: ServicesDep) -> list[Client]:
     return services.accounts.clients()
 
 
-@router.post("", status_code=status.HTTP_204_NO_CONTENT)
-def add_client(body: NewClient, services: ServicesDep) -> None:
+@router.post("", name="add client", status_code=status.HTTP_204_NO_CONTENT)
+def add_client(body: NewClient, services: ServicesDep, line: RecordDep) -> None:
+    line.describe(body.name)
     services.accounts.add_client(body.name)
 
 
-@router.patch("/{client}", status_code=status.HTTP_204_NO_CONTENT)
-def change_client(client: str, body: ClientChange, services: ServicesDep) -> None:
+@router.patch("/{client}", name="change client", status_code=status.HTTP_204_NO_CONTENT)
+def change_client(client: str, body: ClientChange, services: ServicesDep, line: RecordDep) -> None:
     """Turning a client off stops all its users at once. Its documents stay."""
+    line.describe(active=body.active)
     services.accounts.set_client_active(client, body.active)
 
 
@@ -78,23 +80,29 @@ def list_users(client: str, services: ServicesDep) -> list[User]:
     return services.accounts.users(client)
 
 
-@router.post("/{client}/users", status_code=status.HTTP_204_NO_CONTENT)
-def add_user(client: str, body: NewUser, services: ServicesDep) -> None:
+@router.post("/{client}/users", name="add user", status_code=status.HTTP_204_NO_CONTENT)
+def add_user(client: str, body: NewUser, services: ServicesDep, line: RecordDep) -> None:
+    line.describe(f"{client}/{body.name}", role=body.role)
     services.accounts.add_user(client, body.name, body.role)
 
 
-@router.patch("/{client}/users/{user}", status_code=status.HTTP_204_NO_CONTENT)
-def change_user(client: str, user: str, body: UserChange, services: ServicesDep) -> None:
+@router.patch("/{client}/users/{user}", name="change user", status_code=status.HTTP_204_NO_CONTENT)
+def change_user(
+    client: str, user: str, body: UserChange, services: ServicesDep, line: RecordDep
+) -> None:
     """Works at once, also for tokens the user has. Turning a user off cancels their tokens."""
+    line.describe(**body.model_dump(exclude_none=True))
     services.accounts.change_user(client, user, body.role, body.active)
 
 
-@router.post("/{client}/users/{user}/tokens")
+@router.post("/{client}/users/{user}/tokens", name="create token")
 def create_token(client: str, user: str, services: ServicesDep) -> Token:
     return Token(token=services.auth.create(client, user))
 
 
-@router.delete("/{client}/users/{user}/tokens", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{client}/users/{user}/tokens", name="cancel tokens", status_code=status.HTTP_204_NO_CONTENT
+)
 def cancel_tokens(client: str, user: str, services: ServicesDep) -> None:
     """Every token of the user stops working. They can get a new one."""
     services.accounts.cancel_tokens(client, user)
@@ -111,7 +119,9 @@ def show_limits(client: str, services: ServicesDep) -> ClientUsage:
     )
 
 
-@router.patch("/{client}/limits", status_code=status.HTTP_204_NO_CONTENT)
-def change_limits(client: str, body: LimitsChange, services: ServicesDep) -> None:
+@router.patch("/{client}/limits", name="change limits", status_code=status.HTTP_204_NO_CONTENT)
+def change_limits(client: str, body: LimitsChange, services: ServicesDep, line: RecordDep) -> None:
     """Works at once. A client with more documents than its new limit keeps them."""
-    services.accounts.change_limits(client, body.model_dump(exclude_unset=True))
+    changes = body.model_dump(exclude_unset=True)
+    line.describe(**changes)
+    services.accounts.change_limits(client, changes)

@@ -1,9 +1,10 @@
-"""The clients and users who may log in, and how much each client may use.
+"""The clients and users who may log in, how much each client may use, and who did what.
 
 Kept in SQLite, because Qdrant only stores documents. All SQL is in this file, so another
 database would change only this file.
 """
 
+import json
 import math
 import sqlite3
 import time
@@ -11,7 +12,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
@@ -63,11 +64,27 @@ CREATE TABLE IF NOT EXISTS questions (
     asked_at REAL NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS questions_by_time ON questions (client, asked_at);
+CREATE TABLE IF NOT EXISTS record (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,
+    client TEXT NOT NULL,
+    user TEXT NOT NULL,
+    role TEXT,
+    action TEXT NOT NULL,
+    target TEXT,
+    -- JSON. Names and settings only, never a question, an answer, document text or a token.
+    details TEXT NOT NULL DEFAULT '{}',
+    -- Of the HTTP reply. NULL until the action has finished.
+    status INTEGER,
+    track_id TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS record_by_time ON record (at);
 """
 
 
 _MINUTE_S = 60
 _DAY_S = 24 * 60 * 60
+_MAX_TARGET_CHARS = 300
 
 
 class _Row(BaseModel):
@@ -100,16 +117,47 @@ class Limits(_Row):
     documents: int = Field(default=100, ge=1)
 
 
+class RecordedAction(_Row):
+    id: int
+    at: AwareDatetime
+    client: str
+    user: str
+    # None for the terminal.
+    role: Role | None
+    action: str
+    target: str | None
+    details: dict[str, Any]
+    status: int | None
+    track_id: str | None
+
+
+class RecordLine:
+    """An action that has been recorded, and is about to happen or happening."""
+
+    def __init__(self, accounts: "Accounts", line_id: int) -> None:
+        self._accounts = accounts
+        self._id = line_id
+
+    def describe(self, target: str | None = None, **details: object) -> None:
+        """Saved at once, so call it before the action. Names and settings only, never text."""
+        self._accounts.describe_action(self._id, target, details)
+
+    def finish(self, status: int) -> None:
+        self._accounts.finish_action(self._id, status)
+
+
 class Accounts:
     def __init__(
         self,
         path: Path,
         defaults: Limits | None = None,
         clock: Callable[[], float] = time.time,
+        record_days: int = 90,
     ) -> None:
         self._path = path
         self._defaults = defaults or Limits()
         self._clock = clock
+        self._record_days = record_days
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
         except OSError as err:
@@ -257,6 +305,71 @@ class Accounts:
             )
         return minute, day
 
+    def start_action(
+        self,
+        client: str,
+        user: str,
+        role: Role | None,
+        action: str,
+        target: str | None = None,
+        track_id: str | None = None,
+    ) -> RecordLine:
+        """Call this before the action, so that nothing happens without a line."""
+        now = self._clock()
+        with self._open() as db:
+            db.execute("DELETE FROM record WHERE at <= ?", (now - self._record_days * _DAY_S,))
+            line_id = db.execute(
+                "INSERT INTO record (at, client, user, role, action, target, track_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (now, client, user, role, action, _short(target), track_id),
+            ).lastrowid
+        if line_id is None:
+            raise StorageError("cannot use the accounts")
+        return RecordLine(self, line_id)
+
+    def describe_action(
+        self, line_id: int, target: str | None, details: Mapping[str, object]
+    ) -> None:
+        with self._open() as db:
+            db.execute(
+                "UPDATE record SET target = coalesce(?, target), details = ? WHERE id = ?",
+                (_short(target), json.dumps(details), line_id),
+            )
+
+    def finish_action(self, line_id: int, status: int) -> None:
+        with self._open() as db:
+            db.execute("UPDATE record SET status = ? WHERE id = ?", (status, line_id))
+
+    def recorded(
+        self,
+        limit: int,
+        client: str | None = None,
+        user: str | None = None,
+        action: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        before: int | None = None,
+    ) -> list[RecordedAction]:
+        """Newest first. `before` is the id of the last one already seen."""
+        with self._open() as db:
+            rows = db.execute(
+                "SELECT * FROM record WHERE (:client IS NULL OR client = :client)"
+                " AND (:user IS NULL OR user = :user)"
+                " AND (:action IS NULL OR action = :action)"
+                " AND (:since IS NULL OR at >= :since) AND (:until IS NULL OR at <= :until)"
+                " AND (:before IS NULL OR id < :before) ORDER BY id DESC LIMIT :limit",
+                {
+                    "client": client,
+                    "user": user,
+                    "action": action,
+                    "since": since.timestamp() if since else None,
+                    "until": until.timestamp() if until else None,
+                    "before": before,
+                    "limit": limit,
+                },
+            ).fetchall()
+        return [RecordedAction(**{**row, "details": json.loads(row["details"])}) for row in rows]
+
     def _limits(self, db: sqlite3.Connection, client: str) -> Limits:
         return self._defaults.model_copy(update=_own_limits(db, client))
 
@@ -281,7 +394,8 @@ def open_accounts(settings: Settings) -> Accounts:
         questions_per_day=settings.questions_per_day,
         documents=settings.max_documents,
     )
-    return Accounts(settings.data_dir / "accounts.db", defaults)
+    path = settings.data_dir / "accounts.db"
+    return Accounts(path, defaults, record_days=settings.record_days)
 
 
 def _need_client(db: sqlite3.Connection, name: str) -> None:
@@ -297,6 +411,10 @@ def _own_limits(db: sqlite3.Connection, client: str) -> dict[str, int]:
         (client,),
     ).fetchone()
     return {name: value for name, value in (row or {}).items() if value is not None}
+
+
+def _short(target: str | None) -> str | None:
+    return target[:_MAX_TARGET_CHARS] if target else None
 
 
 def _need_change(cursor: sqlite3.Cursor) -> None:

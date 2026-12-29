@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -573,6 +574,7 @@ ACCOUNT_CALLS = [
     ("POST", "/admin/clients/acme/users/asha/tokens", None),
     ("DELETE", "/admin/clients/acme/users/asha/tokens", None),
     ("GET", "/admin/clients/acme/limits", None),
+    ("GET", "/admin/record", None),
     ("PATCH", "/admin/clients/acme/limits", {"documents": 5}),
 ]
 
@@ -729,3 +731,107 @@ def test_admin_sees_and_changes_limits(api: TestClient) -> None:
     for method in ("GET", "PATCH"):
         unknown = api.request(method, "/admin/clients/none/limits", headers=admin, json={})
         assert unknown.status_code == 404
+
+
+def recorded(api: TestClient, **params: Any) -> list[dict[str, Any]]:
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    response = api.get("/admin/record", headers=admin, params=params)
+    assert response.status_code == 200
+    actions: list[dict[str, Any]] = response.json()["actions"]
+    return actions
+
+
+def test_every_request_that_can_change_something_is_recorded(
+    api: TestClient, accounts: Accounts
+) -> None:
+    paths = api.get("/openapi.json").json()["paths"]
+    changing = [
+        (method, path, about["summary"].lower())
+        for path, methods in paths.items()
+        for method, about in methods.items()
+        if method != "get"
+    ]
+    assert len(changing) >= 12
+    for method, path, name in changing:
+        response = api.request(method.upper(), re.sub(r"{\w+}", "x", path), headers=login())
+        [newest] = accounts.recorded(1)
+        assert newest.track_id == response.headers["x-track-id"], path
+        assert (newest.user, newest.action) == ("asha", name)
+        assert newest.status == response.status_code
+
+
+def test_record_says_who_did_what(api: TestClient) -> None:
+    upload(api)
+    sources(api, login(user="ravi", role=Role.READER))
+    api.delete("/documents/note.txt", headers=login(user="ravi", role=Role.READER))
+    api.delete("/documents/note.txt", headers=login())
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    api.patch("/admin/clients/acme/users/ravi", headers=admin, json={"role": "editor"})
+    api.post("/admin/clients/acme/users/ravi/tokens", headers=admin)
+    shown = [
+        tuple(line[k] for k in ("user", "role", "action", "target", "details", "status"))
+        for line in reversed(recorded(api))
+    ]
+    assert shown == [
+        ("asha", "editor", "add document", "note.txt", {}, 200),
+        ("ravi", "reader", "ask", None, {"documents": ["note.txt"]}, 200),
+        ("ravi", "reader", "delete document", "note.txt", {}, 403),
+        ("asha", "editor", "delete document", "note.txt", {}, 204),
+        ("root", "admin", "change user", "acme/ravi", {"role": "editor"}, 204),
+        ("root", "admin", "create token", "acme/ravi", {}, 200),
+    ]
+
+
+def test_record_has_no_private_text(api: TestClient, tmp_path: Path) -> None:
+    body = {"name": "note", "text": "Secret salary words."}
+    headers = login()
+    api.post("/documents/text", headers=headers, json=body)
+    api.post("/ask", headers=headers, json={"question": "How much for Mei?"})
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    token = api.post("/admin/clients/acme/users/asha/tokens", headers=admin).json()["token"]
+    stored = b"".join(path.read_bytes() for path in tmp_path.glob("accounts.db*"))
+    assert b"add document" in stored
+    for private in ("Secret salary", "How much", token, headers["Authorization"][7:]):
+        assert private.encode() not in stored
+
+
+def test_nothing_happens_without_a_record(
+    api: TestClient, accounts: Accounts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upload(api)
+
+    def fail(*_: object, **__: object) -> None:
+        raise StorageError("disk full")
+
+    monkeypatch.setattr(accounts, "start_action", fail)
+    assert api.delete("/documents/note.txt", headers=login()).status_code == 503
+    assert listed(api, login()) == ["note.txt"]
+
+
+def test_crashed_action_keeps_its_line(api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*_: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(RagService, "ask", crash)
+    assert api.post("/ask", headers=login(), json={"question": "why?"}).status_code == 500
+    [line] = recorded(api, action="ask")
+    assert line["status"] == 500
+
+
+def test_record_can_be_narrowed_and_comes_in_pages(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("docmind.api.routes.record._PAGE_SIZE", 2)
+    for name in ("a.txt", "b.txt", "c.txt"):
+        upload(api, name=name)
+    api.delete("/documents/none", headers=login(client="globex", user="mei"))
+    assert [line["target"] for line in recorded(api, client="globex")] == ["none"]
+    assert [line["target"] for line in recorded(api, action="add document")] == ["c.txt", "b.txt"]
+    assert recorded(api, user="nobody") == recorded(api, since="2999-01-01T00:00:00Z") == []
+    assert recorded(api, until="2000-01-01T00:00:00Z") == []
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    first = api.get("/admin/record", headers=admin).json()
+    second = api.get("/admin/record", headers=admin, params={"before": first["next"]}).json()
+    assert [line["target"] for line in first["actions"]] == ["none", "c.txt"]
+    assert [line["target"] for line in second["actions"]] == ["b.txt", "a.txt"]
+    assert second["next"] is None

@@ -12,7 +12,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 _ALL_CLIENTS = "all clients"
 
 
-@router.delete("/documents")
+@router.delete("/documents", name="delete documents of every client")
 def clear_every_client(
     _identity: Admin,
     services: ServicesDep,

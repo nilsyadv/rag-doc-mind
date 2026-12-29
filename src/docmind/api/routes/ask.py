@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter
 from pydantic import BaseModel, StringConstraints
 
-from docmind.api.deps import LoggedIn, ServicesDep
+from docmind.api.deps import LoggedIn, RecordDep, ServicesDep
 from docmind.domain import Access, Answer, Name, SearchFilter, Turn
 
 router = APIRouter(tags=["ask"])
@@ -23,10 +23,13 @@ class AskRequest(BaseModel):
     tags: tuple[Name, ...] = ()
 
 
-@router.post("/ask")
-def ask(body: AskRequest, identity: LoggedIn, services: ServicesDep) -> Answer:
+@router.post("/ask", name="ask")
+def ask(body: AskRequest, identity: LoggedIn, services: ServicesDep, line: RecordDep) -> Answer:
     # Before the search, so that a refused question costs nothing.
     services.accounts.count_question(identity.client)
     access = Access(client=identity.client, user=identity.user)
     where = SearchFilter(source=body.source, doc_type=body.doc_type, tags=body.tags)
-    return services.rag.ask(body.question, access, where, body.history)
+    answer = services.rag.ask(body.question, access, where, body.history)
+    # Shows who read what.
+    line.describe(documents=sorted({citation.source for citation in answer.citations}))
+    return answer

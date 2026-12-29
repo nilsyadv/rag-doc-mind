@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, StringConstraints
 
-from docmind.api.deps import Editor, LoggedIn, ServicesDep, check_confirmed
+from docmind.api.deps import Editor, LoggedIn, RecordDep, ServicesDep, check_confirmed
 from docmind.domain import Access, DocumentInfo, Name, Role, SearchFilter, Users
 from docmind.ingestion.pipeline import Outcome
 
@@ -87,11 +87,12 @@ def list_documents(
     return DocumentPage(documents=documents, next=UUID(following) if following else None)
 
 
-@router.post("")
+@router.post("", name="add document")
 def upload(
     file: UploadFile,
     identity: Editor,
     services: ServicesDep,
+    line: RecordDep,
     users: Annotated[
         list[Name] | None, Form(description="Leave out to let everyone in the client read it.")
     ] = None,
@@ -99,6 +100,7 @@ def upload(
     tags: Annotated[list[Name] | None, Form()] = None,
 ) -> SavedDocument:
     name = _safe_name(file.filename or "")
+    line.describe(name)
     info = DocumentInfo(
         client=identity.client,
         allowed_users=tuple(users) if users else None,
@@ -115,8 +117,11 @@ def upload(
         )
 
 
-@router.post("/text")
-def save_text(body: TextDocument, identity: Editor, services: ServicesDep) -> SavedDocument:
+@router.post("/text", name="add document")
+def save_text(
+    body: TextDocument, identity: Editor, services: ServicesDep, line: RecordDep
+) -> SavedDocument:
+    line.describe(body.name)
     info = DocumentInfo(
         client=identity.client, allowed_users=body.users, doc_type=body.doc_type, tags=body.tags
     )
@@ -125,7 +130,7 @@ def save_text(body: TextDocument, identity: Editor, services: ServicesDep) -> Sa
     return SavedDocument(source=body.name, status=outcome)
 
 
-@router.delete("")
+@router.delete("", name="delete all documents")
 def clear(
     identity: Editor,
     services: ServicesDep,
@@ -137,7 +142,7 @@ def clear(
 
 
 # `path` because documents saved from a folder have names like 2025/report.pdf.
-@router.delete("/{source:path}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{source:path}", name="delete document", status_code=status.HTTP_204_NO_CONTENT)
 def delete(source: str, identity: Editor, services: ServicesDep) -> None:
     """Succeeds even if there is no such document."""
     services.store.delete(identity.client, source)
