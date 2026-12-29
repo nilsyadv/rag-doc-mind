@@ -13,15 +13,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from docmind.api.deps import Services, load_services
-from docmind.api.routes import admin, ask, documents, health
+from docmind.api.routes import accounts, admin, ask, documents, health
 from docmind.config import get_settings
 from docmind.errors import (
+    AccountExistsError,
     AnswerTooLongError,
     DocMindError,
     GenerationError,
     IngestionError,
     ModelBusyError,
     StorageError,
+    UnknownAccountError,
 )
 from docmind.logging import configure_logging, get_logger, track
 
@@ -39,7 +41,7 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     app = FastAPI(title="DocMind")
     app.state.services = services
-    for route in (admin, ask, documents, health):
+    for route in (accounts, admin, ask, documents, health):
         app.include_router(route.router)
     for kind in (DocMindError, StarletteHTTPException, RequestValidationError):
         app.add_exception_handler(kind, _on_error)
@@ -60,13 +62,17 @@ async def _on_error(_request: Request, err: Exception) -> JSONResponse:
         # Written for the person who sent the document or the question.
         case IngestionError() | AnswerTooLongError():
             code, detail = status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)
+        case AccountExistsError():
+            code, detail = status.HTTP_409_CONFLICT, str(err)
+        case UnknownAccountError():
+            code, detail = status.HTTP_404_NOT_FOUND, str(err)
         case ModelBusyError():
             code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, str(err)
             headers["Retry-After"] = "60"
         case GenerationError():
             code, detail = status.HTTP_502_BAD_GATEWAY, "the answer model is unavailable"
         case StorageError():
-            code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, "the document store is unavailable"
+            code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, "the storage is unavailable"
     log.warning("request_failed", error=type(err).__name__, reason=str(err))
     return _error(detail, code, headers)
 

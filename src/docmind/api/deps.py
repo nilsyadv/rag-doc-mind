@@ -6,8 +6,10 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from docmind.api.auth import Identity, Role, TokenAuth, load_auth
+from docmind.accounts import Accounts, open_accounts
+from docmind.api.auth import Identity, TokenAuth, load_auth
 from docmind.config import Settings
+from docmind.domain import Role
 from docmind.embeddings import load_embeddings
 from docmind.errors import AuthError
 from docmind.index import ChunkStore, open_store
@@ -21,6 +23,7 @@ _bearer = HTTPBearer(auto_error=False)
 @dataclass(frozen=True)
 class Services:
     auth: TokenAuth
+    accounts: Accounts
     store: ChunkStore
     pipeline: IngestPipeline
     rag: RagService
@@ -29,10 +32,12 @@ class Services:
 
 def load_services(settings: Settings) -> Services:
     # First, so a missing secret is reported before the slow models load.
-    auth = load_auth(settings)
+    accounts = open_accounts(settings)
+    auth = load_auth(settings, accounts)
     store = open_store(settings, *load_embeddings(settings))
     return Services(
         auth=auth,
+        accounts=accounts,
         store=store,
         pipeline=open_pipeline(settings, store),
         rag=build_service(settings, store),
@@ -74,13 +79,13 @@ def _editor(identity: LoggedIn) -> Identity:
 Editor = Annotated[Identity, Depends(_editor)]
 
 
-def _admin(identity: LoggedIn) -> Identity:
+def only_admins(identity: LoggedIn) -> Identity:
     if identity.role is not Role.ADMIN:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "only admins can do this")
     return identity
 
 
-Admin = Annotated[Identity, Depends(_admin)]
+Admin = Annotated[Identity, Depends(only_admins)]
 
 
 def check_confirmed(given: str, expected: str) -> None:

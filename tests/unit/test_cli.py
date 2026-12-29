@@ -6,7 +6,8 @@ import pytest
 from langchain_core.documents import Document
 
 from docmind import cli
-from docmind.api.auth import Identity, Role, TokenAuth
+from docmind.accounts import Accounts
+from docmind.api.auth import Identity, TokenAuth
 from docmind.cli import main
 from docmind.domain import (
     NOT_FOUND,
@@ -15,6 +16,7 @@ from docmind.domain import (
     CheckedStatement,
     Citation,
     DocumentInfo,
+    Role,
     SearchFilter,
 )
 from docmind.errors import IngestionError, StorageError
@@ -253,16 +255,50 @@ def test_ask_says_when_there_is_no_answer(
     assert capsys.readouterr().out == "not found in your documents\n"
 
 
-def test_token_carries_who_and_role(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_token_is_only_for_a_known_user(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     secret = "s" * 32
     monkeypatch.setenv("DOCMIND_AUTH_SECRET", secret)
-    assert main(["token", "--client", "acme", "--user", "asha", "--role", "editor"]) == 0
-    identity = TokenAuth(secret, timedelta(hours=1)).verify(capsys.readouterr().out.strip())
-    assert identity == Identity(client="acme", user="asha", role=Role.EDITOR)
+    monkeypatch.setenv("DOCMIND_DATA_DIR", str(tmp_path))
+    asha = ["--client", "acme", "--user", "asha"]
+    assert main(["token", *asha]) == 1
+    assert "no such user" in capsys.readouterr().err
+
+    accounts = Accounts(tmp_path / "accounts.db")
+    for role in (Role.READER, Role.EDITOR):
+        assert main(["user", *asha, "--role", role]) == 0
+        capsys.readouterr()
+        assert main(["token", *asha]) == 0
+        identity = TokenAuth(secret, timedelta(hours=1), accounts).verify(
+            capsys.readouterr().out.strip()
+        )
+        assert identity == Identity(client="acme", user="asha", role=role)
 
 
-def test_token_needs_a_secret(capsys: pytest.CaptureFixture[str]) -> None:
+def test_user_command_lets_a_locked_out_user_in_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DOCMIND_DATA_DIR", str(tmp_path))
+    root = ["user", "--client", "ops", "--user", "root", "--role", "admin"]
+    main(root)
+    accounts = Accounts(tmp_path / "accounts.db")
+    accounts.change_user("ops", "root", active=False)
+    accounts.set_client_active("ops", False)
+    assert accounts.find_login("ops", "root") is None
+    assert main(root) == 0
+    assert accounts.find_login("ops", "root")
+
+
+def test_everyone_is_not_a_user_name(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["user", "--client", "acme", "--user", "*"])
+    assert "letters" in capsys.readouterr().err
+
+
+def test_token_needs_a_secret(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("DOCMIND_DATA_DIR", str(tmp_path))
     assert main(["token", "--client", "acme", "--user", "asha"]) == 1
     assert "DOCMIND_AUTH_SECRET" in capsys.readouterr().err

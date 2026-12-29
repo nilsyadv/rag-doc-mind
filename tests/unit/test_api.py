@@ -1,7 +1,9 @@
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Barrier
 from typing import Any
 
@@ -15,10 +17,12 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from qdrant_client import QdrantClient
 
+from docmind.accounts import Accounts
 from docmind.api.app import create_app
-from docmind.api.auth import Identity, Role, TokenAuth
+from docmind.api.auth import TokenAuth
 from docmind.api.deps import Services
-from docmind.errors import AnswerTooLongError, ConfigError, StorageError
+from docmind.domain import Role
+from docmind.errors import AccountExistsError, AnswerTooLongError, ConfigError, StorageError
 from docmind.generation.generator import Generator
 from docmind.index import ChunkStore
 from docmind.ingestion.chunker import Chunker
@@ -32,7 +36,6 @@ from docmind.retrieval.retriever import Retriever
 pytestmark = pytest.mark.filterwarnings("ignore:Payload indexes have no effect")
 
 SECRET = "test-secret-" * 3
-AUTH = TokenAuth(SECRET, timedelta(hours=1))
 
 type Headers = dict[str, str]
 
@@ -59,6 +62,17 @@ class FakeLlm:
         return {"raw": AIMessage(""), "parsed": StandaloneQuestion(question="How long in Italy?")}
 
 
+# Users are added when they first log in, so that tests need no setup of their own.
+_accounts: Accounts
+
+
+@pytest.fixture(autouse=True)
+def accounts(tmp_path: Path) -> Accounts:
+    global _accounts
+    _accounts = Accounts(tmp_path / "accounts.db")
+    return _accounts
+
+
 @pytest.fixture
 def llm() -> FakeLlm:
     return FakeLlm()
@@ -74,7 +88,8 @@ def store() -> ChunkStore:
 def api(store: ChunkStore, llm: FakeLlm) -> TestClient:
     reranker = Reranker(score=lambda _, texts: [1.0] * len(texts), min_relevance=0, limit=5)
     services = Services(
-        auth=AUTH,
+        auth=TokenAuth(SECRET, timedelta(hours=1), _accounts),
+        accounts=_accounts,
         store=store,
         pipeline=IngestPipeline(Chunker(lambda t: len(t.split()), 50, 20, 0), store),
         rag=RagService(
@@ -88,7 +103,14 @@ def api(store: ChunkStore, llm: FakeLlm) -> TestClient:
 
 
 def login(client: str = "acme", user: str = "asha", role: Role = Role.EDITOR) -> Headers:
-    token = AUTH.create(Identity(client=client, user=user, role=role))
+    known = _accounts.find_login(client, user)
+    if known is None:
+        with suppress(AccountExistsError):
+            _accounts.add_client(client)
+        _accounts.add_user(client, user, role)
+    elif known.role is not role:
+        _accounts.change_user(client, user, role)
+    token = TokenAuth(SECRET, timedelta(hours=1), _accounts).create(client, user)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -218,7 +240,7 @@ def test_nothing_is_cleared_without_the_right_words(api: TestClient, confirm: st
 
 def signed(secret: str = SECRET, algorithm: str = "HS256", **changes: Any) -> str:
     expires = datetime.now(UTC) + timedelta(hours=1)
-    claims = {"client": "acme", "sub": "asha", "role": "editor", "exp": expires, **changes}
+    claims = {"client": "acme", "sub": "asha", "version": 1, "exp": expires, **changes}
     present = {name: value for name, value in claims.items() if value is not None}
     return jwt.encode(present, secret, algorithm=algorithm)
 
@@ -232,8 +254,10 @@ BAD_TOKENS = {
     "no user": signed(sub=None),
     "blank user": signed(sub=" "),
     "no client": signed(client=None),
-    "no role": signed(role=None),
-    "unknown role": signed(role="owner"),
+    "no version": signed(version=None),
+    "other version": signed(version=2),
+    "unknown user": signed(sub="nobody"),
+    "user of another client": signed(client="globex"),
 }
 
 
@@ -252,9 +276,9 @@ def test_every_endpoint_needs_a_token(
     assert call(api, {}).status_code == 401
 
 
-def test_short_secret_is_refused() -> None:
+def test_short_secret_is_refused(accounts: Accounts) -> None:
     with pytest.raises(ConfigError, match="32"):
-        TokenAuth("short", timedelta(hours=1))
+        TokenAuth("short", timedelta(hours=1), accounts)
 
 
 @pytest.mark.parametrize("question", ["", "  ", "x" * 2001])
@@ -380,9 +404,9 @@ def test_health_needs_no_token(
 def test_log_has_the_result_but_no_content(
     api: TestClient, capfd: pytest.CaptureFixture[str]
 ) -> None:
+    headers = login()
     configure_logging("DEBUG")
     upload(api, "salary.txt", b"Private words.")
-    headers = login()
     response = api.post("/ask", headers=headers, json={"question": "How much?"})
     api.delete("/documents/salary.txt", headers=headers)
     printed = capfd.readouterr().err
@@ -537,3 +561,106 @@ def test_page_of_another_client_gives_nothing(
     after = api.get("/documents", headers=login()).json()["next"]
     assert after
     assert listed(api, login(client="globex"), after=after) == []
+
+
+ACCOUNT_CALLS = [
+    ("GET", "/admin/clients", None),
+    ("POST", "/admin/clients", {"name": "new"}),
+    ("PATCH", "/admin/clients/acme", {"active": False}),
+    ("GET", "/admin/clients/acme/users", None),
+    ("POST", "/admin/clients/acme/users", {"name": "new", "role": "admin"}),
+    ("PATCH", "/admin/clients/acme/users/asha", {"role": "admin"}),
+    ("POST", "/admin/clients/acme/users/asha/tokens", None),
+    ("DELETE", "/admin/clients/acme/users/asha/tokens", None),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ACCOUNT_CALLS)
+def test_only_admins_manage_accounts(
+    api: TestClient, accounts: Accounts, method: str, path: str, body: Any
+) -> None:
+    for role in (Role.READER, Role.EDITOR):
+        headers = login(role=role)
+        before = (accounts.clients(), accounts.users("acme"))
+        assert api.request(method, path, headers=headers, json=body).status_code == 403
+        assert (accounts.clients(), accounts.users("acme")) == before
+    assert api.request(method, path, json=body).status_code == 401
+
+
+def test_admin_adds_a_client_whose_user_can_log_in(api: TestClient) -> None:
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    new_user = {"name": "mei", "role": "editor"}
+    assert api.post("/admin/clients", headers=admin, json={"name": "globex"}).status_code == 204
+    users = "/admin/clients/globex/users"
+    assert api.post(users, headers=admin, json=new_user).status_code == 204
+    token = api.post(f"{users}/mei/tokens", headers=admin).json()["token"]
+    mei = {"Authorization": f"Bearer {token}"}
+    body = {"name": "note", "text": "Some text."}
+    assert api.post("/documents/text", headers=mei, json=body).status_code == 200
+    assert listed(api, mei) == ["note"]
+    [shown] = api.get(users, headers=admin).json()
+    assert (shown["name"], shown["role"], shown["active"]) == ("mei", "editor", True)
+    # Nothing that helps to make a token is shown.
+    assert set(shown) == {"name", "role", "active", "created_at"}
+
+
+def test_changes_work_at_once_for_a_token_already_given(api: TestClient) -> None:
+    upload(api)
+    asha, other = login(), login(client="globex")
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    user = "/admin/clients/acme/users/asha"
+
+    def change(path: str, **body: Any) -> None:
+        assert api.patch(path, headers=admin, json=body).status_code == 204
+
+    def status_of(headers: Headers) -> tuple[int, int]:
+        asked = api.get("/documents", headers=headers)
+        return asked.status_code, api.delete("/documents/none", headers=headers).status_code
+
+    assert status_of(asha) == (200, 204)
+    change(user, role="reader")
+    assert status_of(asha) == (200, 403)
+    change(user, role="editor")
+    change("/admin/clients/acme", active=False)
+    assert status_of(asha) == (401, 401)
+    assert api.post(f"{user}/tokens", headers=admin).status_code == 404
+    assert status_of(other) == (200, 204)
+    change("/admin/clients/acme", active=True)
+    assert status_of(asha) == (200, 204)
+    assert listed(api, asha) == ["note.txt"]
+
+
+def test_cancelled_tokens_stay_cancelled(api: TestClient) -> None:
+    old, ravi = login(), login(user="ravi")
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    user = "/admin/clients/acme/users/asha"
+    assert api.delete(f"{user}/tokens", headers=admin).status_code == 204
+    assert api.get("/documents", headers=old).status_code == 401
+    assert api.get("/documents", headers=ravi).status_code == 200
+    new = {"Authorization": f"Bearer {api.post(f'{user}/tokens', headers=admin).json()['token']}"}
+    assert api.get("/documents", headers=new).status_code == 200
+
+    # Turning a user off and on again does not bring their tokens back.
+    for active in (False, True):
+        api.patch(user, headers=admin, json={"active": active})
+        assert api.get("/documents", headers=new).status_code == 401
+
+
+def test_account_mistakes_are_explained(api: TestClient) -> None:
+    admin = login(role=Role.ADMIN)
+    root = "/admin/clients"
+    assert api.post(root, headers=admin, json={"name": "acme"}).status_code == 409
+    asha = {"name": "asha", "role": "reader"}
+    assert api.post(f"{root}/acme/users", headers=admin, json=asha).status_code == 409
+    assert api.post(f"{root}/none/users", headers=admin, json=asha).status_code == 404
+    assert api.get(f"{root}/none/users", headers=admin).status_code == 404
+    assert api.patch(f"{root}/none", headers=admin, json={"active": True}).status_code == 404
+    unknown = f"{root}/acme/users/none"
+    assert api.patch(unknown, headers=admin, json={"role": "admin"}).status_code == 404
+    assert api.post(f"{unknown}/tokens", headers=admin).status_code == 404
+    assert api.delete(f"{unknown}/tokens", headers=admin).status_code == 404
+    # "*" means everyone in the document store, and "/" would break the address.
+    for name in ("*", "a/b", "", " ", "x" * 101):
+        body = {"name": name, "role": "reader"}
+        assert api.post(f"{root}/acme/users", headers=admin, json=body).status_code == 422
+        assert api.post(root, headers=admin, json={"name": name}).status_code == 422

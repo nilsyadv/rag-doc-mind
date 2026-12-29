@@ -1,25 +1,20 @@
-"""Signed login tokens (JWT). A token is the only place the API learns who is asking."""
+"""Signed login tokens (JWT). A token is the only place the API learns who is asking.
+
+It names the user. Whether they may still log in, and their role, is looked up each time.
+"""
 
 from datetime import UTC, datetime, timedelta
-from enum import StrEnum
 
 import jwt
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
+from docmind.accounts import Accounts, open_accounts
 from docmind.config import Settings
-from docmind.domain import Name
-from docmind.errors import AuthError, ConfigError
+from docmind.domain import Name, Role
+from docmind.errors import AuthError, ConfigError, UnknownAccountError
 
 _ALGORITHM = "HS256"
 _MIN_SECRET_CHARS = 32
-
-
-class Role(StrEnum):
-    READER = "reader"
-    # Can also add, replace and delete any document of the client.
-    EDITOR = "editor"
-    # Can ask, and delete the documents of every client. For whoever runs DocMind.
-    ADMIN = "admin"
 
 
 class Identity(BaseModel):
@@ -31,41 +26,51 @@ class Identity(BaseModel):
 
 
 class TokenAuth:
-    def __init__(self, secret: str, lifetime: timedelta) -> None:
+    def __init__(self, secret: str, lifetime: timedelta, accounts: Accounts) -> None:
         if len(secret) < _MIN_SECRET_CHARS:
             raise ConfigError(f"DOCMIND_AUTH_SECRET needs at least {_MIN_SECRET_CHARS} characters")
         self._secret = secret
         self._lifetime = lifetime
+        self._accounts = accounts
 
-    def create(self, identity: Identity) -> str:
+    def create(self, client: str, user: str) -> str:
+        login = self._accounts.find_login(client, user)
+        if login is None:
+            raise UnknownAccountError("there is no such user, or they are turned off")
         claims = {
-            "client": identity.client,
-            "sub": identity.user,
-            "role": identity.role.value,
+            "client": client,
+            "sub": user,
+            "version": login.token_version,
             "exp": datetime.now(UTC) + self._lifetime,
         }
         return jwt.encode(claims, self._secret, algorithm=_ALGORITHM)
 
     def verify(self, token: str) -> Identity:
-        """Raises AuthError unless the token is ours, complete and not expired."""
+        """Raises AuthError unless the token is ours, not expired and not cancelled."""
         try:
             claims = jwt.decode(
                 token,
                 self._secret,
                 # Fixed here, so a token cannot choose a weaker algorithm or none.
                 algorithms=[_ALGORITHM],
-                options={"require": ["exp", "sub"]},
+                options={"require": ["exp", "sub", "client", "version"]},
             )
-            return Identity.model_validate(
-                {"client": claims.get("client"), "user": claims["sub"], "role": claims.get("role")}
-            )
-        except (jwt.InvalidTokenError, ValidationError) as err:
+        except jwt.InvalidTokenError as err:
             raise AuthError("the token is not valid") from err
+        client, user = claims["client"], claims["sub"]
+        login = self._accounts.find_login(client, user)
+        if login is None or login.token_version != claims["version"]:
+            raise AuthError("the token is no longer valid")
+        return Identity(client=client, user=user, role=login.role)
 
 
-def load_auth(settings: Settings) -> TokenAuth:
+def load_auth(settings: Settings, accounts: Accounts | None = None) -> TokenAuth:
     if settings.auth_secret is None:
         raise ConfigError(
             "set DOCMIND_AUTH_SECRET in .env (create one with `openssl rand -hex 32`)"
         )
-    return TokenAuth(settings.auth_secret.get_secret_value(), timedelta(hours=settings.token_hours))
+    return TokenAuth(
+        settings.auth_secret.get_secret_value(),
+        timedelta(hours=settings.token_hours),
+        accounts or open_accounts(settings),
+    )
