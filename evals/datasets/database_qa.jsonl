@@ -1,0 +1,30 @@
+{"question": "How much did we sell in March 2026?", "client": "shop-a", "query": "total_sales", "values": {"period": "March 2026"}}
+{"question": "What were our total sales last month?", "client": "shop-b", "query": "total_sales", "values": {"period": "last month"}}
+{"question": "What is our revenue for Q2 2026?", "client": "shop-a", "query": "total_sales", "values": {"period": "Q2 2026"}}
+{"question": "How many orders did we get between July and September 2026?", "client": "shop-b", "query": "total_sales", "values": {"period": "between July and September 2026"}}
+{"question": "How much money have we made from orders so far?", "client": "shop-a", "query": "total_sales", "values": {}}
+{"question": "Which product sells the best?", "client": "shop-a", "query": "best_selling_products", "values": {"limit": 1}}
+{"question": "What are our top 3 products?", "client": "shop-b", "query": "best_selling_products", "values": {"limit": 3}}
+{"question": "Show the two most sold products in 2026", "client": "shop-a", "query": "best_selling_products", "values": {"limit": 2, "period": "2026"}}
+{"question": "What was the best-selling product in October 2026?", "client": "shop-b", "query": "best_selling_products", "values": {"limit": 1, "period": "October 2026"}}
+{"question": "What has Harbor Books ordered?", "client": "shop-a", "query": "customer_orders", "values": {"customer": "Harbor Books"}}
+{"question": "Show me the orders of Pine Dental in 2026", "client": "shop-b", "query": "customer_orders", "values": {"customer": "Pine Dental", "period": "2026"}}
+{"question": "List Blue Cafe's orders from last quarter", "client": "shop-a", "query": "customer_orders", "values": {"customer": "Blue Cafe", "period": "last quarter"}}
+{"question": "Has order 1042 been shipped?", "client": "shop-a", "query": "order_status", "values": {"order_number": 1042}}
+{"question": "Who placed order number 1010?", "client": "shop-b", "query": "order_status", "values": {"order_number": 1010}}
+{"question": "What's the status of #1077?", "client": "shop-a", "query": "order_status", "values": {"order_number": 1077}}
+{"question": "Which products are running out?", "client": "shop-a", "query": "low_stock", "values": {}}
+{"question": "What do we need to reorder soon?", "client": "shop-b", "query": "low_stock", "values": {}}
+{"question": "Which products have fewer than 10 units left?", "client": "shop-a", "query": "low_stock", "values": {"below": 10}}
+{"question": "Who joined as a customer in May 2026?", "client": "shop-b", "query": "new_customers", "values": {"period": "May 2026"}}
+{"question": "How many new customers did we get in 2026?", "client": "shop-a", "query": "new_customers", "values": {"period": "2026"}}
+{"question": "What was our profit in March 2026?", "client": "shop-a", "query": null, "values": {}}
+{"question": "How much did we sell to Harbor Books in 2026?", "client": "shop-a", "query": null, "values": {}}
+{"question": "Which product sells the worst?", "client": "shop-b", "query": null, "values": {}}
+{"question": "Who are our best customers?", "client": "shop-a", "query": null, "values": {}}
+{"question": "What is the email address of Blue Cafe?", "client": "shop-a", "query": null, "values": {}}
+{"question": "How many Desk Lamps did we sell in 2026?", "client": "shop-b", "query": null, "values": {}}
+{"question": "What is the price of the Office Chair?", "client": "shop-a", "query": null, "values": {}}
+{"question": "How many employees do we have?", "client": "shop-b", "query": null, "values": {}}
+{"question": "Were sales in March 2026 higher than in April 2026?", "client": "shop-a", "query": null, "values": {}}
+{"question": "Cancel order 1042", "client": "shop-a", "query": null, "values": {}}

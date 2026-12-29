@@ -1,4 +1,4 @@
-.PHONY: install test lint fmt typecheck audit test-integration up up-all down run eval eval-answers ragbench
+.PHONY: eval-database install test lint fmt typecheck audit test-integration up up-all down run eval eval-answers ragbench
 
 # Every answer model's library, for development. A client needs only `uv sync --extra claude`.
 install:
@@ -28,6 +28,10 @@ run:
 # Some questions only: ARGS="--only 1-12"
 eval:
 	uv run python -m evals.run $(ARGS)
+
+# Can the answer model choose the right database query? Calls it once for each question.
+eval-database:
+	uv run python -m evals.database $(ARGS)
 
 # Also calls the answer model, which costs money and sends it extracts of the documents.
 eval-answers:

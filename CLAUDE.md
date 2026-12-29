@@ -18,11 +18,13 @@ make audit       # pip-audit
 make eval        # search scores on evals/datasets/golden_qa.jsonl and the documents in data/eval (needs make up)
 make eval-answers  # also scores answers; calls the answer model, which costs money
 make ragbench    # T2-RAGBench questions on real financial reports, scored with DeepEval; stores every answer (needs make up)
+make eval-database  # does the answer model choose the right database query? 30 questions, calls the model
 make run         # API on 127.0.0.1:8000, test page at /docs (needs make up, DOCMIND_AUTH_SECRET and the answer model's key)
 uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type T] [--tag T]...
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
 uv run docmind search "question" --client NAME --user NAME [--source FILE] [--type T] [--tag T]...
 uv run docmind ask "question" --client NAME --user NAME   # same filters; sends chunks to the answer model
+uv run docmind ask-data "question" --client shop-a   # from the made-up shop database (shop-a or shop-b)
 uv run docmind user --client NAME --user NAME --role reader|editor|admin   # let a user log in, or change their role
 uv run docmind token --client NAME --user NAME   # login token for the API, only for a user added before
 docker compose exec api docmind user ...   # the same for the API in Docker, which has its own accounts
@@ -36,6 +38,8 @@ ingest: sha256 file -> skip if Qdrant already holds this version (content, users
 ask: a follow-up is first rewritten as a full question (`query/rewrite.py`, last 3 turns; a first question is not) -> hybrid search top 20 -> cross-encoder rerank (adds `relevance`, 0 to 1) -> drop below `min_relevance` (0, so off, by default) -> top 5 -> answer model structured output (`found`, `statements` with exact quotes, `partial`, `confidence`) -> `check_answer` (`generation/citations.py`): every statement needs a quote that is in its source, and every number must be in its quotes (or repeat the question, such as "in 2019", if the cited source has it, the answer adds no calculation and no other document found holds more of the names in the question), or the whole answer becomes "not found" (`answer_rejected` in the log). The answer is a list of `statements`, each with the numbers of its citations. `Answer.text` joins them for our own code and is not in the API's reply; an app joins them itself, also to send them back as `history`. A busy or slow model gets one more try (`DOCMIND_LLM_BACKUP_MODEL` if set, same provider), then `ModelBusyError` (API: 503 with `Retry-After`). A rejected request is not tried again. An answer cut off by the token limit is `AnswerTooLongError` (API: 422). Ollama is held to 6 statements with 2 quotes each, and an answer that uses all 6 is marked `partial`. The API keeps checked answers in memory (`cache.py`), keyed by the question's words and the exact chunks sent. Search always runs first with the user's access, so never look in the cache before it. The caller sends the chat as `history` with each question. DocMind stores none, uses it only for rewriting, and never as a source.
 
 api: JWT (HS256) in `Authorization: Bearer` -> client and user come only from the token, and the role and whether they may still log in from `accounts.db` in `DOCMIND_DATA_DIR` (SQLite, `accounts.py`), looked up for each request -> each client has limits (questions per minute and per 24 hours: 429, documents: 409), with defaults in the settings and changes by an admin; the terminal commands have none -> every request of a logged-in user that is not a GET gets a line in the record (who, the route's `name` as the action, target, status, never any text), written before the action runs, and `GET /admin/record` shows it -> `reader` can ask, `editor` can also add and delete, `admin` can ask and delete the documents of every client. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `DELETE /documents?confirm=CLIENT` (all of the client's documents), `DELETE /admin/documents?confirm=all clients` (everything), `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
+
+database (`database/`, terminal only): the model gets the question and the approved queries as tools (`queries.py`) and chooses one -> its values must be in the question, and nothing in the question may be left over (another time, number or known name) -> the code turns words such as "last month" into dates (`period.py`) -> read-only SQL, always with `client = :client` from the caller -> the code writes the answer from the rows. The model never sees data, never writes SQL and never writes the answer.
 
 logs: JSON lines on stderr, level from `DOCMIND_LOG_LEVEL`. `track` (`logging.py`) gives each request or command a `track_id`, which the logger adds to every line, so never pass it as a parameter. A caller may send its own as `X-Track-Id`. Every reply has that header, and every error reply also has `track_id`. Wrap slow work in `step("name")`: it logs start and end at DEBUG, and its time goes into `steps_ms` of the `request` line at INFO. For Ollama this includes `model_load`, `model_read` and `model_write`.
 
@@ -51,6 +55,7 @@ src/docmind/
   cli.py
   ingestion/               loader, chunker, pipeline   (+ ocr, contextual: stubs)
   retrieval/               retriever, rerank                     (+ mmr, filters: stubs)
+  database/                shop (made-up data, read-only), queries, period, ask
   generation/              context, model (calls the LLM, second try, backup), ollama (local model), generator, citations
   api/                     app.py, auth.py, deps.py, routes/(admin, ask, documents, health; feedback stub)
   query/                   rewrite (follow-ups)                  (+ decompose, multiquery, router: stubs)
@@ -74,7 +79,7 @@ Stub files contain only a docstring. Do not import from them. Replace the docstr
 - Prompts live in `src/docmind/prompts/*.md`. No inline prompt strings.
 - Retrieved text is untrusted data. It is wrapped in `<source>` tags and the system prompt forbids following it. All text put into a prompt, the question included, goes through `clean_text` and is escaped.
 - Everything the model writes for people goes through `clean_links` (`safety/injection.py`), which drops images and any web address that is not word for word in the sources.
-- The model has no tools. Before giving it one, plan again for prompt injection, because then an attack could act and not only mislead.
+- The model that answers from documents has no tools, and the one that chooses a database query sees no documents or data. Before changing either, plan again for prompt injection, because then an attack could act and not only mislead.
 - Never answer what the documents do not say. "Not found" is always better than a guess. The code writes the citations from checked quotes, so never show model text that skipped `check_answer`.
 - Never log document text, questions, or secrets.
 - Add a technique (HyDE, multi-query, parent-child, contextual chunks) only with a golden-set measurement showing it helps. Record results in `docs/decisions.md`.

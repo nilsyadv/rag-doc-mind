@@ -12,6 +12,9 @@ from pydantic import TypeAdapter, ValidationError
 from docmind.accounts import AccountName, Accounts, RecordLine, open_accounts
 from docmind.api.auth import load_auth
 from docmind.config import Settings, get_settings
+from docmind.database.ask import load_data_service
+from docmind.database.queries import money
+from docmind.database.shop import SAMPLE_CLIENTS, Row
 from docmind.domain import Access, DocumentInfo, Role, SearchFilter
 from docmind.errors import AccountExistsError, DocMindError, IngestionError
 from docmind.ingestion.loader import SUPPORTED_TYPES
@@ -104,6 +107,33 @@ def _prepare_ask(args: argparse.Namespace) -> Command:
     return run
 
 
+def _prepare_ask_data(args: argparse.Namespace) -> Command:
+    def run(settings: Settings) -> int:
+        answer = load_data_service(settings).ask(args.question, args.client)
+        if not answer.found:
+            print("not found in the database" + (f": {answer.problem}" if answer.problem else ""))
+            return 0
+        print(answer.text)
+        if len(answer.rows) > 1:
+            print()
+            for row in answer.rows:
+                print("  " + "  ".join(_shown(row)))
+        if answer.partial:
+            print("(there are more rows than these)")
+        values = ", ".join(f"{name}: {value}" for name, value in answer.values.items())
+        print(f"\nQuery: {answer.query}" + (f" ({values})" if values else ""))
+        return 0
+
+    return run
+
+
+def _shown(row: Row) -> list[str]:
+    return [
+        money(value) if name.endswith("_cents") else f"{name.replace('_', ' ')} {value}"
+        for name, value in row.items()
+    ]
+
+
 def _who_and_where(args: argparse.Namespace) -> tuple[Access, SearchFilter]:
     access = Access(client=args.client, user=args.user)
     return access, SearchFilter(source=args.source, doc_type=args.type, tags=args.tag)
@@ -163,6 +193,7 @@ _PREPARE = {
     "ingest": _prepare_ingest,
     "search": _prepare_search,
     "ask": _prepare_ask,
+    "ask-data": _prepare_ask_data,
     "user": _prepare_user,
     "token": _prepare_token,
 }
@@ -197,6 +228,10 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--tag", action="append", default=[], help="repeat to allow any of several"
         )
+
+    data = commands.add_parser("ask-data", help="answer a question from the sample database")
+    data.add_argument("question")
+    data.add_argument("--client", required=True, choices=SAMPLE_CLIENTS)
 
     user = commands.add_parser("user", help="let a user log in, or change their role")
     user.add_argument("--client", required=True, help="added if it is new, turned on if it is off")
