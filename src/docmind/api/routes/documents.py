@@ -105,11 +105,14 @@ def upload(
         doc_type=doc_type,
         tags=tuple(tags or ()),
     )
+    most = services.accounts.limits(identity.client).documents
     with TemporaryDirectory(prefix="docmind-") as folder:
         path = Path(folder) / name
         with path.open("wb") as copy:
             shutil.copyfileobj(file.file, copy)
-        return SavedDocument(source=name, status=services.pipeline.ingest_file(path, info))
+        return SavedDocument(
+            source=name, status=services.pipeline.ingest_file(path, info, max_documents=most)
+        )
 
 
 @router.post("/text")
@@ -117,7 +120,8 @@ def save_text(body: TextDocument, identity: Editor, services: ServicesDep) -> Sa
     info = DocumentInfo(
         client=identity.client, allowed_users=body.users, doc_type=body.doc_type, tags=body.tags
     )
-    outcome = services.pipeline.ingest_text(body.text, body.name, info)
+    most = services.accounts.limits(identity.client).documents
+    outcome = services.pipeline.ingest_text(body.text, body.name, info, most)
     return SavedDocument(source=body.name, status=outcome)
 
 

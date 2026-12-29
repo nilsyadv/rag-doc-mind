@@ -29,6 +29,18 @@ class UnknownAccountError(DocMindError):
     """There is no such client or user."""
 
 
+class TooManyQuestionsError(DocMindError):
+    """The client has used up its questions for now."""
+
+    def __init__(self, message: str, retry_after_s: int) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
+
+
+class TooManyDocumentsError(DocMindError):
+    """The client may not store any more documents."""
+
+
 class StorageError(DocMindError):
     """The vector database could not be reached or used."""
 

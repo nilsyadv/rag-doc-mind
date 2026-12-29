@@ -1,20 +1,28 @@
-"""The clients and users who may log in. Kept in SQLite, because Qdrant only stores documents.
+"""The clients and users who may log in, and how much each client may use.
 
-All SQL is in this file, so another database would change only this file.
+Kept in SQLite, because Qdrant only stores documents. All SQL is in this file, so another
+database would change only this file.
 """
 
+import math
 import sqlite3
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from docmind.config import Settings
 from docmind.domain import Role
-from docmind.errors import AccountExistsError, StorageError, UnknownAccountError
+from docmind.errors import (
+    AccountExistsError,
+    StorageError,
+    TooManyQuestionsError,
+    UnknownAccountError,
+)
 from docmind.logging import get_logger
 
 log = get_logger(__name__)
@@ -42,7 +50,24 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT NOT NULL,
     PRIMARY KEY (client, name)
 ) STRICT;
+-- Limits an admin gave to one client. NULL means the default from the settings.
+CREATE TABLE IF NOT EXISTS client_limits (
+    client TEXT PRIMARY KEY REFERENCES clients (name),
+    questions_per_minute INTEGER,
+    questions_per_day INTEGER,
+    documents INTEGER
+) STRICT;
+-- When each question of the last day was asked, never what it was.
+CREATE TABLE IF NOT EXISTS questions (
+    client TEXT NOT NULL REFERENCES clients (name),
+    asked_at REAL NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS questions_by_time ON questions (client, asked_at);
 """
+
+
+_MINUTE_S = 60
+_DAY_S = 24 * 60 * 60
 
 
 class _Row(BaseModel):
@@ -69,9 +94,22 @@ class Login(_Row):
     token_version: int
 
 
+class Limits(_Row):
+    questions_per_minute: int = Field(default=10, ge=1)
+    questions_per_day: int = Field(default=200, ge=1)
+    documents: int = Field(default=100, ge=1)
+
+
 class Accounts:
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        defaults: Limits | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self._path = path
+        self._defaults = defaults or Limits()
+        self._clock = clock
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
         except OSError as err:
@@ -152,6 +190,76 @@ class Accounts:
             _need_change(changed)
         log.info("tokens_cancelled", client=client, user=name)
 
+    def limits(self, client: str) -> Limits:
+        with self._open() as db:
+            _need_client(db, client)
+            return self._limits(db, client)
+
+    def change_limits(self, client: str, changes: Mapping[str, int | None]) -> None:
+        """Takes field names of `Limits`. None goes back to the default."""
+        if unknown := changes.keys() - Limits.model_fields.keys():
+            raise ValueError(f"unknown limits: {sorted(unknown)}")
+        with self._open() as db:
+            _need_client(db, client)
+            # Locks the database now, so that two changes at once are both kept.
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT OR REPLACE INTO client_limits"
+                " (client, questions_per_minute, questions_per_day, documents)"
+                " VALUES (:client, :questions_per_minute, :questions_per_day, :documents)",
+                {
+                    **dict.fromkeys(Limits.model_fields),
+                    **_own_limits(db, client),
+                    **changes,
+                    "client": client,
+                },
+            )
+        log.info("limits_changed", client=client, **changes)
+
+    def count_question(self, client: str) -> None:
+        """Raises TooManyQuestionsError, and counts nothing, if the client is at a limit."""
+        now = self._clock()
+        with self._open() as db:
+            # Locks the database now, so that two questions at once cannot both take the last place.
+            db.execute("BEGIN IMMEDIATE")
+            limits = self._limits(db, client)
+            db.execute(
+                "DELETE FROM questions WHERE client = ? AND asked_at <= ?", (client, now - _DAY_S)
+            )
+            for period, limit, name in (
+                # The day first, because its wait is the longer one.
+                (_DAY_S, limits.questions_per_day, "24 hours"),
+                (_MINUTE_S, limits.questions_per_minute, "minute"),
+            ):
+                # There is room again once this one is older than the period.
+                blocking = db.execute(
+                    "SELECT asked_at FROM questions WHERE client = ? AND asked_at > ?"
+                    " ORDER BY asked_at DESC LIMIT 1 OFFSET ?",
+                    (client, now - period, limit - 1),
+                ).fetchone()
+                if blocking:
+                    raise TooManyQuestionsError(
+                        f"your organization may ask {limit} questions per {name}, try again later",
+                        max(1, math.ceil(blocking["asked_at"] + period - now)),
+                    )
+            db.execute("INSERT INTO questions (client, asked_at) VALUES (?, ?)", (client, now))
+
+    def questions_asked(self, client: str) -> tuple[int, int]:
+        """In the last minute, and in the last 24 hours."""
+        now = self._clock()
+        with self._open() as db:
+            minute, day = (
+                db.execute(
+                    "SELECT count(*) AS asked FROM questions WHERE client = ? AND asked_at > ?",
+                    (client, now - period),
+                ).fetchone()["asked"]
+                for period in (_MINUTE_S, _DAY_S)
+            )
+        return minute, day
+
+    def _limits(self, db: sqlite3.Connection, client: str) -> Limits:
+        return self._defaults.model_copy(update=_own_limits(db, client))
+
     @contextmanager
     def _open(self) -> Iterator[sqlite3.Connection]:
         """One connection for each use, because requests run in many threads.
@@ -168,12 +276,27 @@ class Accounts:
 
 
 def open_accounts(settings: Settings) -> Accounts:
-    return Accounts(settings.data_dir / "accounts.db")
+    defaults = Limits(
+        questions_per_minute=settings.questions_per_minute,
+        questions_per_day=settings.questions_per_day,
+        documents=settings.max_documents,
+    )
+    return Accounts(settings.data_dir / "accounts.db", defaults)
 
 
 def _need_client(db: sqlite3.Connection, name: str) -> None:
     if not db.execute("SELECT 1 FROM clients WHERE name = ?", (name,)).fetchone():
         raise UnknownAccountError("there is no such client")
+
+
+def _own_limits(db: sqlite3.Connection, client: str) -> dict[str, int]:
+    """Only the limits an admin gave to this client."""
+    row = db.execute(
+        "SELECT questions_per_minute, questions_per_day, documents FROM client_limits"
+        " WHERE client = ?",
+        (client,),
+    ).fetchone()
+    return {name: value for name, value in (row or {}).items() if value is not None}
 
 
 def _need_change(cursor: sqlite3.Cursor) -> None:

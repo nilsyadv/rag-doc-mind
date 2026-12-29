@@ -41,6 +41,10 @@ _INDEXES: dict[str, models.PayloadSchemaType | models.KeywordIndexParams] = {
 }
 
 
+# Every document has exactly one, so this finds each document once.
+_FIRST_CHUNK = models.FieldCondition(key="metadata.chunk_index", match=models.MatchValue(value=0))
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -113,6 +117,14 @@ class ChunkStore:
             others = _document(client, source, must_not=[_equals("version", version)])
             return self._count(_document(client, source)) == expected and self._count(others) == 0
 
+    def has_document(self, client: str, source: str) -> bool:
+        with _storage_errors(f"cannot check {source}"):
+            return self._count(_document(client, source)) > 0
+
+    def count_documents(self, client: str) -> int:
+        with _storage_errors("cannot count documents"):
+            return self._count(models.Filter(must=[_equals("client", client), _FIRST_CHUNK]))
+
     def _count(self, where: models.Filter) -> int:
         return self._client.count(self._collection, count_filter=where, exact=True).count
 
@@ -174,12 +186,11 @@ class ChunkStore:
     def _list(
         self, where: models.Filter, limit: int, after: str | None
     ) -> tuple[list[StoredDocument], str | None]:
-        # Every document has exactly one first chunk, and each chunk has all the details.
-        first = models.FieldCondition(key="metadata.chunk_index", match=models.MatchValue(value=0))
+        # Each chunk has all the details of its document.
         with _storage_errors("cannot list documents"):
             points, following = self._client.scroll(
                 self._collection,
-                scroll_filter=models.Filter(must=[where, first]),
+                scroll_filter=models.Filter(must=[where, _FIRST_CHUNK]),
                 limit=limit,
                 offset=after,
                 with_payload=["metadata"],
