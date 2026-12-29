@@ -35,6 +35,8 @@ ask: a follow-up is first rewritten as a full question (`query/rewrite.py`, last
 
 api: JWT (HS256) in `Authorization: Bearer` -> client, user and role come only from the token -> `reader` can ask, `editor` can also add and delete, `admin` can ask and delete the documents of every client. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `DELETE /documents?confirm=CLIENT` (all of the client's documents), `DELETE /admin/documents?confirm=all clients` (everything), `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
 
+logs: JSON lines on stderr, level from `DOCMIND_LOG_LEVEL`. `track` (`logging.py`) gives each request or command a `track_id`, which the logger adds to every line, so never pass it as a parameter. A caller may send its own as `X-Track-Id`. Every reply has that header, and every error reply also has `track_id`. Wrap slow work in `step("name")`: it logs start and end at DEBUG, and its time goes into `steps_ms` of the `request` line at INFO. For Ollama this includes `model_load`, `model_read` and `model_write`.
+
 ## Layout
 
 ```

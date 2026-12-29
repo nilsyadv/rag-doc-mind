@@ -15,7 +15,7 @@ from docmind.domain import Access, DocumentInfo, SearchFilter
 from docmind.errors import DocMindError, IngestionError
 from docmind.ingestion.loader import SUPPORTED_TYPES
 from docmind.ingestion.pipeline import IngestPipeline, Outcome, open_pipeline
-from docmind.logging import configure_logging
+from docmind.logging import configure_logging, track
 from docmind.rag import build_service
 from docmind.retrieval.retriever import open_retriever
 from docmind.utils import place_of
@@ -39,7 +39,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = get_settings()
         configure_logging(settings.log_level)
-        return run(settings)
+        with track():
+            return run(settings)
     except DocMindError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1

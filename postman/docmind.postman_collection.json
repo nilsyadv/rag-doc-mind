@@ -825,5 +825,16 @@
       "value": "",
       "type": "string"
     }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('reply has a track id', () => pm.expect(pm.response.headers.get('X-Track-Id')).to.not.be.empty);"
+        ]
+      }
+    }
   ]
 }

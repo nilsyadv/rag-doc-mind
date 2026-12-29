@@ -11,7 +11,7 @@ from docmind.domain import NOT_FOUND, Answer, ModelAnswer
 from docmind.generation.citations import check_answer
 from docmind.generation.context import build_messages
 from docmind.generation.model import ModelCaller, StructuredModel, load_models
-from docmind.logging import get_logger
+from docmind.logging import get_logger, step
 
 log = get_logger(__name__)
 
@@ -35,8 +35,11 @@ class Generator:
             log.info("question_answered", answered_by="cache", found=saved.found)
             return saved
 
-        reply = self._caller.ask(build_messages(question, chunks))
-        answer = check_answer(reply.parsed, chunks, question)
+        with step("model"):
+            reply = self._caller.ask(build_messages(question, chunks))
+        with step("check") as result:
+            answer = check_answer(reply.parsed, chunks, question)
+            result["found"] = answer.found
         log.info(
             "question_answered",
             answered_by=reply.answered_by,

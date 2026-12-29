@@ -1,6 +1,8 @@
 import json
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from typing import Any
 
 import jwt
@@ -352,7 +354,10 @@ def test_busy_model_asks_the_caller_to_wait(api: TestClient, llm: FakeLlm) -> No
     response = CALLS[3](api, login())
     assert response.status_code == 503
     assert response.headers["retry-after"] == "60"
-    assert response.json() == {"detail": "the answer model is busy, try again in a minute"}
+    assert response.json() == {
+        "detail": "the answer model is busy, try again in a minute",
+        "track_id": response.headers["x-track-id"],
+    }
 
 
 def test_too_long_answer_asks_for_a_narrower_question(api: TestClient, llm: FakeLlm) -> None:
@@ -374,7 +379,7 @@ def test_health_needs_no_token(
 def test_log_has_the_result_but_no_content(
     api: TestClient, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    configure_logging()
+    configure_logging("DEBUG")
     upload(api, "salary.txt", b"Private words.")
     headers = login()
     response = api.post("/ask", headers=headers, json={"question": "How much?"})
@@ -387,8 +392,76 @@ def test_log_has_the_result_but_no_content(
         ("POST", "/ask", 200),
         ("DELETE", "/documents/{source:path}", 204),
     ]
-    assert requests[1]["request_id"] == response.headers["x-request-id"]
-    answered = next(line for line in lines if line["event"] == "question_answered")
-    assert answered["request_id"] == requests[1]["request_id"]
+    assert requests[1]["track_id"] == response.headers["x-track-id"]
+    # The question ran in another thread, and its steps still reach the request's line.
+    assert set(requests[1]["steps_ms"]) == {"search", "rerank", "model", "check"}
+    assert set(requests[0]["steps_ms"]) == {"load", "chunk", "save"}
+    asked = [line["event"] for line in lines if line.get("track_id") == requests[1]["track_id"]]
+    assert asked[0] == "request_started"
+    assert {"search_done", "rerank_done", "model_done", "question_answered"} <= set(asked)
+    assert all("track_id" in line for line in lines)
     for private in ("Private words", "How much", headers["Authorization"][7:]):
         assert private not in printed
+
+
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [("order-42.a_b", True), ("", False), ("x" * 65, False), ("two words", False), ("a;b", False)],
+)
+def test_caller_can_choose_a_safe_track_id(api: TestClient, sent: str, kept: bool) -> None:
+    returned = api.get("/health", headers={"X-Track-Id": sent}).headers["x-track-id"]
+    assert (returned == sent) is kept
+    assert returned
+
+
+def test_every_error_has_the_track_id(
+    api: TestClient, llm: FakeLlm, store: ChunkStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upload(api)
+
+    def crash(*_: object) -> None:
+        raise RuntimeError("secret details")
+
+    responses = [
+        api.post("/ask", json={"question": "why?"}),
+        api.post("/ask", headers=login(), json={"question": ""}),
+        api.post("/documents", headers=login(), files={"file": ("a.txt", b"x" * 9000)}),
+        api.get("/nothing"),
+    ]
+    monkeypatch.setattr(store, "delete", crash)
+    responses.append(api.delete("/documents/note.txt", headers=login()))
+    assert [response.status_code for response in responses] == [401, 422, 413, 404, 500]
+    for response in responses:
+        assert response.json()["track_id"] == response.headers["x-track-id"]
+        assert response.json()["detail"]
+    assert "secret" not in responses[-1].text
+
+
+def test_two_requests_at_once_keep_their_own_track_id(
+    api: TestClient, store: ChunkStore, capfd: pytest.CaptureFixture[str], monkeypatch: Any
+) -> None:
+    configure_logging("DEBUG")
+    upload(api)
+    headers = login()
+    together, search = Barrier(2, timeout=10), store.search
+
+    def meet(*args: Any) -> Any:
+        together.wait()  # both requests are now inside the search step
+        return search(*args)
+
+    monkeypatch.setattr(store, "search", meet)
+    capfd.readouterr()
+
+    def ask(track_id: str) -> int:
+        sent = {**headers, "X-Track-Id": track_id}
+        return api.post("/ask", headers=sent, json={"question": f"why {track_id}?"}).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(ask, ["one", "two"])) == [200, 200]
+    lines = [json.loads(x) for x in capfd.readouterr().err.splitlines() if x.startswith("{")]
+    events = {
+        name: sorted(line["event"] for line in lines if line.get("track_id") == name)
+        for name in ("one", "two")
+    }
+    assert events["one"] == events["two"]
+    assert len(events["one"]) + len(events["two"]) == len(lines)

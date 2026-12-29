@@ -12,7 +12,7 @@ from docmind.config import Settings
 from docmind.domain import Turn
 from docmind.errors import GenerationError
 from docmind.generation.model import ModelCaller, StructuredModel, load_models
-from docmind.logging import get_logger
+from docmind.logging import get_logger, step
 from docmind.safety.injection import clean_links, clean_text
 
 log = get_logger(__name__)
@@ -43,7 +43,8 @@ class Rewriter:
         if not history:
             return question
         turns = history[-MAX_TURNS:]
-        reply = self._caller.ask(_build_messages(question, turns))
+        with step("rewrite"):
+            reply = self._caller.ask(_build_messages(question, turns))
         # Apps show this question, so it gets the same care as an answer.
         said = [question, *(text for turn in turns for text in (turn.question, turn.answer))]
         full = clean_links(clean_text(reply.parsed.question), said).strip()

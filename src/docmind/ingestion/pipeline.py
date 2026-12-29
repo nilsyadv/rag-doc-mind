@@ -16,6 +16,7 @@ from docmind.errors import IngestionError
 from docmind.index import ChunkStore, open_store
 from docmind.ingestion.chunker import Chunker, load_token_counter
 from docmind.ingestion.loader import load_file, load_text
+from docmind.logging import step
 from docmind.utils import sha256_file
 
 # Raise this when loading or chunking code changes in a way that needs a re-index.
@@ -69,8 +70,14 @@ class IngestPipeline:
         with self._lock:
             if self._store.has_version(info.client, source, version):
                 return Outcome.UNCHANGED
-            chunks = self._chunker.transform_documents(load())
-            self._store.save(chunks, info, version)
+            with step("load") as result:
+                documents = load()
+                result["sections"] = len(documents)
+            with step("chunk") as result:
+                chunks = self._chunker.transform_documents(documents)
+                result["chunks"] = len(chunks)
+            with step("save"):
+                self._store.save(chunks, info, version)
             return Outcome.SAVED
 
     def _version(self, content_hash: str, info: DocumentInfo) -> str:

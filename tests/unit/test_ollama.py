@@ -13,6 +13,7 @@ from docmind.domain import ModelAnswer, Quote, Statement
 from docmind.errors import AnswerTooLongError, ConfigError, GenerationError, ModelBusyError
 from docmind.generation.generator import Generator, load_generator
 from docmind.generation.ollama import MAX_STATEMENTS, load_ollama, short, with_clear_errors
+from docmind.logging import track
 from docmind.query.rewrite import StandaloneQuestion
 
 CHUNKS = [Document("Return within 30 days.", metadata={"source": "a.docx", "heading": "Refunds"})]
@@ -112,3 +113,11 @@ def test_answer_that_reached_the_limit_is_partial(count: int, partial: bool) -> 
     full = REPLY.model_copy(update={"statements": REPLY.statements * count})
     answer = generator({**reply(), "parsed": full}).answer("Tell me everything.", CHUNKS)
     assert (len(answer.statements), answer.partial) == (count, partial)
+
+
+def test_says_where_the_time_of_the_model_went() -> None:
+    timed = reply()
+    timed["raw"].response_metadata |= {"prompt_eval_duration": 12_400_000_000, "eval_duration": 5}
+    with track() as times:
+        generator(timed).answer("How long?", CHUNKS)
+    assert (times["model_load"], times["model_read"], times["model_write"]) == (0, 12_400, 0)
