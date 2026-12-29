@@ -20,6 +20,7 @@ log = get_logger(__name__)
 # Models may think before they answer, and that counts towards this limit.
 _MAX_TOKENS = 16_000
 _PAUSE_S = 2
+_GROQ_URL = "https://api.groq.com/openai/v1"
 
 # How providers say that a reply was cut off.
 _CUT_OFF = {"max_tokens", "length"}
@@ -167,6 +168,13 @@ def _load_model(settings: Settings, name: str, timeout_s: int) -> BaseChatModel:
                 from langchain_deepseek import ChatDeepSeek
 
                 return ChatDeepSeek(**options)
+            case "groq":
+                from langchain_openai import ChatOpenAI
+
+                # Thinking would use up Groq's limit of output tokens per minute. Its other
+                # models do not know "none".
+                effort = "none" if name.startswith("qwen/") else None
+                return ChatOpenAI(**options, base_url=_GROQ_URL, reasoning_effort=effort)
             case "ollama":
                 from docmind.generation.ollama import load_ollama
 

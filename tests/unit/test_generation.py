@@ -19,6 +19,7 @@ from docmind.domain import NOT_FOUND, CheckedStatement, Citation, ModelAnswer, Q
 from docmind.errors import AnswerTooLongError, ConfigError, GenerationError, ModelBusyError
 from docmind.generation.context import build_messages
 from docmind.generation.generator import Generator, load_generator
+from docmind.generation.model import _load_model
 
 CHUNKS = [
     Document("Return within 30 days.", metadata={"source": "a.docx", "heading": "Refunds"}),
@@ -202,6 +203,7 @@ def test_question_and_document_text_are_not_logged(capfd: pytest.CaptureFixture[
         ("gemini", "GOOGLE_API_KEY"),
         ("grok", "XAI_API_KEY"),
         ("deepseek", "DEEPSEEK_API_KEY"),
+        ("groq", "GROQ_API_KEY"),
     ],
 )
 def test_each_provider_loads_with_its_own_key(
@@ -226,3 +228,16 @@ def test_other_providers_need_a_model_name(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("GOOGLE_API_KEY", "fake-key")
     with pytest.raises(ConfigError, match="DOCMIND_LLM_MODEL"):
         load_generator(Settings(_env_file=None, llm_provider="gemini"))
+
+
+@pytest.mark.parametrize(("name", "effort"), [("qwen/some-model", "none"), ("other/model", None)])
+def test_groq_is_called_at_groq_with_its_own_key(
+    monkeypatch: pytest.MonkeyPatch, name: str, effort: str | None
+) -> None:
+    monkeypatch.setenv("XAI_API_KEY", "key-for-xai")
+    monkeypatch.setenv("GROQ_API_KEY", "key-for-groq")
+    settings = Settings(_env_file=None, llm_provider="groq")
+    model: Any = _load_model(settings, name, 30)
+    assert model.openai_api_base == "https://api.groq.com/openai/v1"
+    assert model.openai_api_key.get_secret_value() == "key-for-groq"
+    assert (model.model_name, model.reasoning_effort, model.max_retries) == (name, effort, 0)

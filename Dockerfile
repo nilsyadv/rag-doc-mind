@@ -5,7 +5,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 
-# claude, gemini, grok, deepseek or ollama. Build again after changing it.
+# claude, gemini, grok, deepseek, groq or ollama. Build again after changing it.
 ARG LLM_PROVIDER=claude
 
 # The libraries come first, so that a change in our own code does not install them again.
