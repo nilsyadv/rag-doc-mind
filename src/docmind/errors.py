@@ -45,6 +45,10 @@ class StorageError(DocMindError):
     """The vector database could not be reached or used."""
 
 
+class MailboxError(DocMindError):
+    """The emails could not be read."""
+
+
 class RetrievalError(DocMindError):
     """The vector store could not be searched."""
 
