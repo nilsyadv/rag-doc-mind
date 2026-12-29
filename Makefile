@@ -20,6 +20,7 @@ run:
 
 # Scores on evals/datasets/golden_qa.jsonl and the documents in data/eval. Needs `make up`.
 # To try it: make eval ARGS="--documents evals/example/documents --questions evals/example/questions.jsonl"
+# Some questions only: ARGS="--only 1-12"
 eval:
 	uv run python -m evals.run $(ARGS)
 

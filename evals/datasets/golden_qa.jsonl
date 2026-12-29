@@ -1,0 +1,24 @@
+{"question": "Can I claim the cost of driving to my office every morning?", "source": "p463.pdf", "page": 19, "must_include": ["commuting"]}
+{"question": "How much can I spend on a present for a client and still deduct it?", "source": "p463.pdf", "page": 16, "must_include": ["$25"]}
+{"question": "We rent out spare space in our data centre. How can reducing cyber risk also bring in money?", "source": "NIST.CSWP.29.pdf", "page": 9, "must_include": ["revenue"]}
+{"question": "How long is a password supposed to be under the NIST Cybersecurity Framework?", "source": null}
+{"question": "Is there any AI system that does not need a person watching over it?", "source": "NIST.AI.100-1.pdf", "page": 45, "must_include": ["video compression"]}
+{"question": "What happens if a JWT was meant for a different application than mine?", "source": "rfc7519.txt", "must_include": ["rejected"]}
+{"question": "What is the business mileage rate for 2026?", "source": null}
+{"question": "Do I need a receipt for a $40 taxi ride?", "source": "p463.pdf", "page": 35, "must_include": ["$75"]}
+{"question": "Should we check that our backups really work?", "source": "NIST.CSWP.29.pdf", "page": 25, "must_include": ["tested"]}
+{"question": "How did people outside NIST help write the AI risk framework?", "source": "NIST.AI.100-1.pdf", "page": 8, "must_include": ["workshops"]}
+{"question": "My employer paid me too much for a trip. How quickly must I give the extra back?", "source": "p463.pdf", "page": 43, "must_include": ["120 days"]}
+{"question": "How do I cancel a JWT before it expires?", "source": null}
+{"question": "How long do I have to hang on to my receipts?", "source": "p463.pdf", "page": 37, "must_include": ["3 years"]}
+{"question": "A fire destroyed my receipts. Can I still claim my expenses?", "source": "p463.pdf", "page": 36, "must_include": ["reconstruct"]}
+{"question": "At which level does a company plan its security budget around the risks it expects?", "source": "NIST.CSWP.29.pdf", "page": 30, "must_include": ["adaptive"]}
+{"question": "How much does it cost to get certified for the NIST Cybersecurity Framework?", "source": null}
+{"question": "Why might an AI system need more upkeep than normal software?", "source": "NIST.AI.100-1.pdf", "page": 43, "must_include": ["drift"]}
+{"question": "Can a JWT still be accepted just after it has expired?", "source": "rfc7519.txt", "must_include": ["few minutes"]}
+{"question": "How much can I deduct per year for having an office at home?", "source": null}
+{"question": "I only tipped the hotel staff and bought no food. How much can I deduct per day?", "source": "p463.pdf", "page": 7, "must_include": ["$5"]}
+{"question": "What is the first thing to do when making a CSF profile?", "source": "NIST.CSWP.29.pdf", "page": 12, "must_include": ["scope"]}
+{"question": "Which algorithms must every JWT library support?", "source": "rfc7519.txt", "must_include": ["HS256", "none"]}
+{"question": "Which AI model does NIST say is the safest to use?", "source": null}
+{"question": "How much can I deduct each year for a business meeting on a cruise ship?", "source": "p463.pdf", "page": 12, "must_include": ["$2,000"]}
