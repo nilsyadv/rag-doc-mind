@@ -16,6 +16,7 @@ from docmind.database.ask import load_data_service
 from docmind.database.queries import money
 from docmind.database.shop import SAMPLE_CLIENTS, Row
 from docmind.domain import Access, DocumentInfo, Role, SearchFilter
+from docmind.email.summary import MAX_EMAILS, load_summarizer
 from docmind.errors import AccountExistsError, DocMindError, IngestionError
 from docmind.ingestion.loader import SUPPORTED_TYPES
 from docmind.ingestion.pipeline import IngestPipeline, Outcome, open_pipeline
@@ -127,6 +128,33 @@ def _prepare_ask_data(args: argparse.Namespace) -> Command:
     return run
 
 
+def _prepare_email_summary(args: argparse.Namespace) -> Command:
+    if not 1 <= args.days <= _MAX_DAYS:
+        raise ValueError(f"use 1 to {_MAX_DAYS} days")
+
+    def run(settings: Settings) -> int:
+        summaries = load_summarizer(settings).summarize(args.days)
+        for summary in summaries.emails:
+            email = summary.email
+            print(f"{email.subject} ({email.sender}, {email.received_on})")
+            for point in summary.points:
+                print(f"  - {point.text}")
+                for quote in point.quotes:
+                    print(f'      "{quote}"')
+            if not summary.points:
+                print("  no summary that the email proves, please read it yourself")
+            if summary.cut:
+                print("  (long email, only its start was read)")
+            print()
+        if not summaries.emails:
+            print(f"no emails in the last {args.days} days")
+        if summaries.left_out:
+            print(f"only the newest {MAX_EMAILS}, {summaries.left_out} older ones were left out")
+        return 0
+
+    return run
+
+
 def _shown(row: Row) -> list[str]:
     return [
         money(value) if name.endswith("_cents") else f"{name.replace('_', ' ')} {value}"
@@ -141,6 +169,7 @@ def _who_and_where(args: argparse.Namespace) -> tuple[Access, SearchFilter]:
 
 # The record keeps HTTP results, and this one means that it worked.
 _DONE = 200
+_MAX_DAYS = 90
 
 
 def _start_action(accounts: Accounts, client: str, user: str, action: str) -> RecordLine:
@@ -194,6 +223,7 @@ _PREPARE = {
     "search": _prepare_search,
     "ask": _prepare_ask,
     "ask-data": _prepare_ask_data,
+    "email-summary": _prepare_email_summary,
     "user": _prepare_user,
     "token": _prepare_token,
 }
@@ -232,6 +262,9 @@ def _parser() -> argparse.ArgumentParser:
     data = commands.add_parser("ask-data", help="answer a question from the sample database")
     data.add_argument("question")
     data.add_argument("--client", required=True, choices=SAMPLE_CLIENTS)
+
+    emails = commands.add_parser("email-summary", help="summarise the made-up mailbox")
+    emails.add_argument("--days", type=int, default=7)
 
     user = commands.add_parser("user", help="let a user log in, or change their role")
     user.add_argument("--client", required=True, help="added if it is new, turned on if it is off")
