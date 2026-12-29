@@ -72,3 +72,21 @@ def _editor(identity: LoggedIn) -> Identity:
 
 
 Editor = Annotated[Identity, Depends(_editor)]
+
+
+def _admin(identity: LoggedIn) -> Identity:
+    if identity.role is not Role.ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only admins can do this")
+    return identity
+
+
+Admin = Annotated[Identity, Depends(_admin)]
+
+
+def check_confirmed(given: str, expected: str) -> None:
+    """For deleting many documents at once, which cannot be undone."""
+    if given != expected:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"nothing was deleted, set confirm to: {expected}",
+        )

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from docmind.api.deps import Services, load_services
-from docmind.api.routes import ask, documents, health
+from docmind.api.routes import admin, ask, documents, health
 from docmind.config import get_settings
 from docmind.errors import (
     DocMindError,
@@ -31,7 +31,7 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     app = FastAPI(title="DocMind")
     app.state.services = services
-    for route in (ask, documents, health):
+    for route in (admin, ask, documents, health):
         app.include_router(route.router)
     app.add_exception_handler(DocMindError, _on_error)
     # The last one added runs first.

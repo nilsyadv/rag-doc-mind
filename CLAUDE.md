@@ -21,7 +21,7 @@ uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
 uv run docmind search "question" --client NAME --user NAME [--source FILE] [--type T] [--tag T]...
 uv run docmind ask "question" --client NAME --user NAME   # same filters; sends chunks to the answer model
-uv run docmind token --client NAME --user NAME --role reader|editor   # login token for the API
+uv run docmind token --client NAME --user NAME --role reader|editor|admin   # login token for the API
 ```
 
 Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single process only).
@@ -31,7 +31,7 @@ Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single proc
 ingest: sha256 file -> skip if Qdrant already holds this version (content, users, type, tags, chunk settings; raise `_FORMAT` in pipeline.py when loading or chunking code changes) -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading and always contain it) -> stable uuid5 chunk ids -> embed dense and BM25 -> upsert with client, allowed users, upload date, type and tags -> delete the source's old chunks.
 ask: a follow-up is first rewritten as a full question (`query/rewrite.py`, last 3 turns; a first question is not) -> hybrid search top 20 -> cross-encoder rerank (adds `relevance`, 0 to 1) -> drop below `min_relevance` (0, so off, by default) -> top 5 -> answer model structured output (`found`, `statements` with exact quotes, `partial`, `confidence`) -> `check_answer` (`generation/citations.py`): every statement needs a quote that is in its source, and every number must be in its quotes, or the whole answer becomes "not found" (`answer_rejected` in the log). A busy or slow model gets one more try (`DOCMIND_LLM_BACKUP_MODEL` if set, same provider), then `ModelBusyError` (API: 503 with `Retry-After`). A rejected request is not tried again. The API keeps checked answers in memory (`cache.py`), keyed by the question's words and the exact chunks sent. Search always runs first with the user's access, so never look in the cache before it. The caller sends the chat as `history` with each question. DocMind stores none, uses it only for rewriting, and never as a source.
 
-api: JWT (HS256) in `Authorization: Bearer` -> client, user and role come only from the token -> `reader` can ask, `editor` can also add and delete. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
+api: JWT (HS256) in `Authorization: Bearer` -> client, user and role come only from the token -> `reader` can ask, `editor` can also add and delete, `admin` can ask and delete the documents of every client. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `DELETE /documents?confirm=CLIENT` (all of the client's documents), `DELETE /admin/documents?confirm=all clients` (everything), `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
 
 ## Layout
 
@@ -45,7 +45,7 @@ src/docmind/
   ingestion/               loader, chunker, pipeline   (+ ocr, contextual: stubs)
   retrieval/               retriever, rerank                     (+ mmr, filters: stubs)
   generation/              context, model (calls the LLM, second try, backup), ollama (local model), generator, citations
-  api/                     app.py, auth.py, deps.py, routes/(ask, documents, health; feedback stub)
+  api/                     app.py, auth.py, deps.py, routes/(admin, ask, documents, health; feedback stub)
   query/                   rewrite (follow-ups)                  (+ decompose, multiquery, router: stubs)
   prompts/                 answer.md, rewrite.md: system prompts (package data)
   cache.py                 AnswerCache for repeated questions, exact words only

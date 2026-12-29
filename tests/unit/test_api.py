@@ -151,14 +151,66 @@ CALLS: list[Callable[[TestClient, Headers], Any]] = [
     ),
     lambda api, headers: api.delete("/documents/a.txt", headers=headers),
     lambda api, headers: api.post("/ask", headers=headers, json={"question": "why?"}),
+    lambda api, headers: api.delete("/documents?confirm=acme", headers=headers),
+    lambda api, headers: api.delete("/admin/documents?confirm=all clients", headers=headers),
 ]
+CALL_NAMES = ["upload", "text", "delete", "ask", "clear", "clear every client"]
 
 
-@pytest.mark.parametrize("call", CALLS[:3], ids=["upload", "text", "delete"])
+@pytest.mark.parametrize("call", CALLS[:3] + CALLS[4:], ids=CALL_NAMES[:3] + CALL_NAMES[4:])
 def test_readers_cannot_change_documents(
     api: TestClient, call: Callable[[TestClient, Headers], Any]
 ) -> None:
     assert call(api, login(role=Role.READER)).status_code == 403
+
+
+@pytest.mark.parametrize("call", CALLS[:3] + CALLS[4:5], ids=CALL_NAMES[:3] + CALL_NAMES[4:5])
+def test_admins_cannot_change_a_clients_documents(
+    api: TestClient, call: Callable[[TestClient, Headers], Any]
+) -> None:
+    assert call(api, login(role=Role.ADMIN)).status_code == 403
+
+
+def test_clearing_a_client_leaves_the_others(api: TestClient) -> None:
+    globex = login(client="globex")
+    upload(api)
+    upload(api, name="private.txt", users=["mei"])
+    api.post("/documents/text", headers=globex, json={"name": "other", "text": "Some text."})
+
+    response = api.delete("/documents", headers=login(), params={"confirm": "acme"})
+    assert response.json() == {"deleted_passages": 2}
+    assert sources(api, login()) == sources(api, login(user="mei")) == []
+    assert sources(api, globex) == ["other"]
+
+    # The same file again, so nothing may still count as stored.
+    assert upload(api).json()["status"] == "saved"
+    assert sources(api, login()) == ["note.txt"]
+
+
+def test_admin_clears_every_client(api: TestClient) -> None:
+    globex = login(client="globex")
+    upload(api)
+    api.post("/documents/text", headers=globex, json={"name": "other", "text": "Some text."})
+
+    # Editors may not, even with the right words.
+    path, confirm = "/admin/documents", {"confirm": "all clients"}
+    assert api.delete(path, headers=login(), params=confirm).status_code == 403
+    assert sources(api, login()) == ["note.txt"]
+
+    response = api.delete(path, headers=login(role=Role.ADMIN), params=confirm)
+    assert response.json() == {"deleted_passages": 2}
+    assert sources(api, login()) == sources(api, globex) == []
+    assert upload(api).json()["status"] == "saved"
+    assert sources(api, login()) == ["note.txt"]
+
+
+@pytest.mark.parametrize("confirm", [None, "", "yes", "globex", "ACME"])
+def test_nothing_is_cleared_without_the_right_words(api: TestClient, confirm: str | None) -> None:
+    upload(api)
+    params = {} if confirm is None else {"confirm": confirm}
+    for path, role in (("/documents", Role.EDITOR), ("/admin/documents", Role.ADMIN)):
+        assert api.delete(path, headers=login(role=role), params=params).status_code == 422
+    assert sources(api, login()) == ["note.txt"]
 
 
 def signed(secret: str = SECRET, algorithm: str = "HS256", **changes: Any) -> str:
@@ -178,7 +230,7 @@ BAD_TOKENS = {
     "blank user": signed(sub=" "),
     "no client": signed(client=None),
     "no role": signed(role=None),
-    "unknown role": signed(role="admin"),
+    "unknown role": signed(role="owner"),
 }
 
 
@@ -190,7 +242,7 @@ def test_bad_token_is_refused(api: TestClient, token: str) -> None:
     assert response.headers["www-authenticate"] == "Bearer"
 
 
-@pytest.mark.parametrize("call", CALLS, ids=["upload", "text", "delete", "ask"])
+@pytest.mark.parametrize("call", CALLS, ids=CALL_NAMES)
 def test_every_endpoint_needs_a_token(
     api: TestClient, call: Callable[[TestClient, Headers], Any]
 ) -> None:

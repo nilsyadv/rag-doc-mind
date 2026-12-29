@@ -18,6 +18,8 @@ class Role(StrEnum):
     READER = "reader"
     # Can also add, replace and delete any document of the client.
     EDITOR = "editor"
+    # Can ask, and delete the documents of every client. For whoever runs DocMind.
+    ADMIN = "admin"
 
 
 class Identity(BaseModel):

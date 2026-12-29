@@ -49,6 +49,15 @@ class IngestPipeline:
         origin = documents[0].metadata
         return self._ingest(origin["source"], origin["content_hash"], info, lambda: documents)
 
+    def clear_client(self, client: str) -> int:
+        """Delete all of a client's documents. Waits for a running upload, so none is left half."""
+        with self._lock:
+            return self._store.delete_client(client)
+
+    def clear_every_client(self) -> int:
+        with self._lock:
+            return self._store.delete_every_client()
+
     def _ingest(
         self,
         source: str,
