@@ -42,6 +42,18 @@ class SearchFilter(_Value):
     uploaded_to: AwareDatetime | None = None
 
 
+class StoredDocument(_Value):
+    """A document as it is stored, without its text."""
+
+    source: str
+    doc_type: str | None
+    tags: tuple[str, ...]
+    uploaded_at: AwareDatetime
+    passages: int
+    # None means everyone in the client.
+    allowed_users: tuple[str, ...] | None
+
+
 class Turn(_Value):
     """An earlier question and its answer, as the caller remembers them. Not checked."""
 
