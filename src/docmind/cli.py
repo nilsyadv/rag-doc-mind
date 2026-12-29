@@ -15,7 +15,7 @@ from docmind.config import Settings, get_settings
 from docmind.database.ask import load_data_service
 from docmind.database.queries import money
 from docmind.database.shop import SAMPLE_CLIENTS, Row
-from docmind.domain import Access, DocumentInfo, Role, SearchFilter
+from docmind.domain import Access, Answer, DocumentInfo, Role, SearchFilter
 from docmind.email.summary import MAX_EMAILS, load_summarizer
 from docmind.errors import AccountExistsError, DocMindError, IngestionError
 from docmind.ingestion.loader import SUPPORTED_TYPES
@@ -24,6 +24,7 @@ from docmind.logging import configure_logging, track
 from docmind.rag import build_service
 from docmind.retrieval.retriever import open_retriever
 from docmind.utils import place_of
+from docmind.web.ask import load_web_service
 
 STDIN = "-"
 _PREVIEW_CHARS = 300
@@ -90,22 +91,39 @@ def _prepare_ask(args: argparse.Namespace) -> Command:
         if not answer.found:
             print("not found in your documents")
             return 0
-        print(
-            " ".join(
-                f"{statement.text} {''.join(f'[{number}]' for number in statement.citations)}"
-                for statement in answer.statements
-            )
-        )
-        if answer.partial:
-            print("(your documents answer only part of the question)")
-        print("\nSources")
-        for citation in answer.citations:
-            print(f"[{citation.number}] {citation.place}")
-            for quote in citation.quotes:
-                print(f'    "{quote}"')
+        _print_answer(answer, "your documents answer")
         return 0
 
     return run
+
+
+def _prepare_ask_web(args: argparse.Namespace) -> Command:
+    def run(settings: Settings) -> int:
+        answer = load_web_service(settings).ask(args.question, args.news, args.site)
+        if not answer.found:
+            print("not found on the web pages searched")
+            return 0
+        print("From the web, not from your documents. A page can be wrong.\n")
+        _print_answer(answer, "these pages answer")
+        return 0
+
+    return run
+
+
+def _print_answer(answer: Answer, sources_answer: str) -> None:
+    print(
+        " ".join(
+            f"{statement.text} {''.join(f'[{number}]' for number in statement.citations)}"
+            for statement in answer.statements
+        )
+    )
+    if answer.partial:
+        print(f"({sources_answer} only part of the question)")
+    print("\nSources")
+    for citation in answer.citations:
+        print(f"[{citation.number}] {citation.place}")
+        for quote in citation.quotes:
+            print(f'    "{quote}"')
 
 
 def _prepare_ask_data(args: argparse.Namespace) -> Command:
@@ -223,6 +241,7 @@ _PREPARE = {
     "search": _prepare_search,
     "ask": _prepare_ask,
     "ask-data": _prepare_ask_data,
+    "ask-web": _prepare_ask_web,
     "email-summary": _prepare_email_summary,
     "user": _prepare_user,
     "token": _prepare_token,
@@ -262,6 +281,11 @@ def _parser() -> argparse.ArgumentParser:
     data = commands.add_parser("ask-data", help="answer a question from the sample database")
     data.add_argument("question")
     data.add_argument("--client", required=True, choices=SAMPLE_CLIENTS)
+
+    web = commands.add_parser("ask-web", help="answer a question from the web, with Tavily")
+    web.add_argument("question", help="is sent to Tavily, so write nothing private")
+    web.add_argument("--news", action="store_true", help="only news of the last month")
+    web.add_argument("--site", help="only this site, such as example.com")
 
     emails = commands.add_parser("email-summary", help="summarise the made-up mailbox")
     emails.add_argument("--days", type=int, default=7)

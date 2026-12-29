@@ -49,6 +49,10 @@ class MailboxError(DocMindError):
     """The emails could not be read."""
 
 
+class WebSearchError(DocMindError):
+    """The web could not be searched. The text is for the person who asked."""
+
+
 class RetrievalError(DocMindError):
     """The vector store could not be searched."""
 
