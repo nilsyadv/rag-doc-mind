@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from docmind.domain import ModelAnswer, Quote, Statement
 from docmind.errors import GenerationError
+from docmind.logging import add_time
 
 # Ollama cuts a longer prompt without an error, so sources would go missing. The usual
 # prompt is about 3,000 tokens. A larger context needs more memory.
@@ -62,7 +63,7 @@ def with_clear_errors(
 
     def ask(messages: list[BaseMessage]) -> dict[str, Any]:
         try:
-            return _mark_if_full(model.invoke(messages))
+            reply = model.invoke(messages)
         except httpx.ConnectError as err:
             raise GenerationError(
                 "Ollama is not running, start it or check DOCMIND_OLLAMA_URL"
@@ -73,8 +74,21 @@ def with_clear_errors(
             if err.status_code == httpx.codes.SERVICE_UNAVAILABLE:
                 raise ModelAPIError("Ollama is busy") from err
             raise
+        _add_times(reply["raw"].response_metadata)
+        return _mark_if_full(reply)
 
     return RunnableLambda(ask)
+
+
+def _add_times(details: dict[str, Any]) -> None:
+    """Ollama says where its time went, in nanoseconds."""
+    parts = {
+        "model_load": "load_duration",
+        "model_read": "prompt_eval_duration",
+        "model_write": "eval_duration",
+    }
+    for name, field in parts.items():
+        add_time(name, round((details.get(field) or 0) / 1_000_000))
 
 
 def _mark_if_full(reply: dict[str, Any]) -> dict[str, Any]:

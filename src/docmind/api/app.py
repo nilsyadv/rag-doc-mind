@@ -1,11 +1,15 @@
 """The HTTP API. Start it with `make run`."""
 
+import re
 import time
-import uuid
+from collections.abc import Mapping
 
 import structlog
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from docmind.api.deps import Services, load_services
@@ -19,9 +23,12 @@ from docmind.errors import (
     ModelBusyError,
     StorageError,
 )
-from docmind.logging import configure_logging, get_logger
+from docmind.logging import configure_logging, get_logger, track
 
 log = get_logger(__name__)
+
+# What a caller may send as X-Track-Id. Anything else could forge or flood the log.
+_TRACK_ID = re.compile(rb"[A-Za-z0-9._-]{1,64}")
 
 
 def create_app(services: Services | None = None) -> FastAPI:
@@ -34,7 +41,8 @@ def create_app(services: Services | None = None) -> FastAPI:
     app.state.services = services
     for route in (admin, ask, documents, health):
         app.include_router(route.router)
-    app.add_exception_handler(DocMindError, _on_error)
+    for kind in (DocMindError, StarletteHTTPException, RequestValidationError):
+        app.add_exception_handler(kind, _on_error)
     # The last one added runs first.
     app.add_middleware(BodyLimit, max_bytes=services.max_upload_bytes)
     app.add_middleware(RequestLog)
@@ -45,6 +53,10 @@ async def _on_error(_request: Request, err: Exception) -> JSONResponse:
     code, detail = status.HTTP_500_INTERNAL_SERVER_ERROR, "something went wrong"
     headers: dict[str, str] = {}
     match err:
+        case StarletteHTTPException():
+            return _error(err.detail, err.status_code, err.headers)
+        case RequestValidationError():
+            return _error(jsonable_encoder(err.errors()), status.HTTP_422_UNPROCESSABLE_CONTENT)
         # Written for the person who sent the document or the question.
         case IngestionError() | AnswerTooLongError():
             code, detail = status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)
@@ -56,7 +68,12 @@ async def _on_error(_request: Request, err: Exception) -> JSONResponse:
         case StorageError():
             code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, "the document store is unavailable"
     log.warning("request_failed", error=type(err).__name__, reason=str(err))
-    return JSONResponse({"detail": detail}, code, headers)
+    return _error(detail, code, headers)
+
+
+def _error(detail: object, code: int, headers: Mapping[str, str] | None = None) -> JSONResponse:
+    track_id = structlog.contextvars.get_contextvars().get("track_id")
+    return JSONResponse({"detail": detail, "track_id": track_id}, code, headers)
 
 
 class BodyLimit:
@@ -81,7 +98,7 @@ class BodyLimit:
 
 
 class RequestLog:
-    """Gives each request an id, and logs its result without any of its content."""
+    """Gives each request a track id, and logs its result and times without any of its content."""
 
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
@@ -90,23 +107,32 @@ class RequestLog:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        request_id = uuid.uuid4().hex
+        sent = dict(scope["headers"]).get(b"x-track-id", b"")
         started = time.perf_counter()
         code = status.HTTP_500_INTERNAL_SERVER_ERROR
+        replied = False
 
         async def tagged(message: Message) -> None:
-            nonlocal code
+            nonlocal code, replied
             if message["type"] == "http.response.start":
-                code = message["status"]
+                code, replied = message["status"], True
                 message["headers"] = [
                     *message.get("headers", []),
-                    (b"x-request-id", request_id.encode()),
+                    (b"x-track-id", track_id.encode()),
                 ]
             await send(message)
 
-        with structlog.contextvars.bound_contextvars(request_id=request_id):
+        with track(sent.decode() if _TRACK_ID.fullmatch(sent) else None) as times:
+            track_id: str = structlog.contextvars.get_contextvars()["track_id"]
+            log.debug("request_started", method=scope["method"])
             try:
                 await self._app(scope, receive, tagged)
+            except Exception as err:
+                # Only the type, because the message can hold text of a document.
+                log.error("request_crashed", error=type(err).__name__)
+                if not replied:
+                    await _error("something went wrong", code)(scope, receive, tagged)
+                raise
             finally:
                 log.info(
                     "request",
@@ -115,4 +141,5 @@ class RequestLog:
                     route=getattr(scope.get("route"), "path", None),
                     status=code,
                     ms=round((time.perf_counter() - started) * 1000),
+                    steps_ms=times,
                 )

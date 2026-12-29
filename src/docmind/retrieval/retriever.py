@@ -7,6 +7,7 @@ from docmind.domain import Access, SearchFilter
 from docmind.embeddings import load_embeddings
 from docmind.errors import RetrievalError
 from docmind.index import ChunkStore, open_store
+from docmind.logging import step
 from docmind.retrieval.rerank import load_reranker
 
 
@@ -24,8 +25,13 @@ class Retriever:
         """Best first. Empty when no document this user may read is relevant."""
         if not question.strip():
             raise RetrievalError("the question is empty")
-        found = self._store.search(question, access, self._candidates, where)
-        return list(self._reranker.compress_documents(found, question))
+        with step("search") as result:
+            found = self._store.search(question, access, self._candidates, where)
+            result["passages"] = len(found)
+        with step("rerank") as result:
+            best = list(self._reranker.compress_documents(found, question))
+            result["passages"] = len(best)
+        return best
 
 
 def open_retriever(settings: Settings, store: ChunkStore | None = None) -> Retriever:
