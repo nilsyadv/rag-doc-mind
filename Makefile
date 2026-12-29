@@ -1,4 +1,4 @@
-.PHONY: install test lint fmt typecheck audit test-integration up down run eval eval-answers ragbench
+.PHONY: install test lint fmt typecheck audit test-integration up up-all down run eval eval-answers ragbench
 
 # Every answer model's library, for development. A client needs only `uv sync --extra claude`.
 install:
@@ -10,6 +10,11 @@ test:
 # Start and stop Qdrant. Its data is kept in a Docker volume.
 up:
 	docker compose up -d --wait qdrant
+
+# Qdrant and the API in Docker, instead of `make run`. Reads .env when it starts.
+# If port 8000 is taken: DOCMIND_PORT=8001 make up-all
+up-all:
+	docker compose up -d --build --wait
 
 down:
 	docker compose down
