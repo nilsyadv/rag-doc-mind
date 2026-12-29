@@ -2,7 +2,7 @@
 
 Question answering with citations over PDF, DOCX and text files or pasted text. Answers only from the user's indexed documents, cites file and page (heading for DOCX, which has no fixed pages), and says "not found" when the sources do not contain the answer.
 
-Stack: Python 3.12, LangChain (core, qdrant; every stage passes its `Document`), Qdrant hybrid search (dense + BM25, RRF fused), fastembed (ONNX, CPU) for embeddings and cross-encoder rerank, an answer model chosen by config (Claude, Gemini, Grok, DeepSeek, or a local model with Ollama), FastAPI, uv.
+Stack: Python 3.12, LangChain (core, qdrant; every stage passes its `Document`), Qdrant hybrid search (dense + BM25, RRF fused), fastembed (ONNX, CPU) for embeddings and cross-encoder rerank, an answer model chosen by config (Claude, Gemini, Grok, DeepSeek, an open model at Groq, or a local model with Ollama), FastAPI, uv.
 
 ## Commands
 

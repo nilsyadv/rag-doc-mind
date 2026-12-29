@@ -14,7 +14,7 @@ from docmind.errors import ConfigError
 _MARKER_TOKENS = 2
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
-LlmProvider = Literal["claude", "gemini", "grok", "deepseek", "ollama"]
+LlmProvider = Literal["claude", "gemini", "grok", "deepseek", "groq", "ollama"]
 
 _DEFAULT_CLAUDE_MODEL = "claude-opus-5-6"
 # Ollama runs on our own machine and needs no key.
@@ -23,6 +23,7 @@ _KEY_FIELDS: dict[LlmProvider, str] = {
     "gemini": "google_api_key",
     "grok": "xai_api_key",
     "deepseek": "deepseek_api_key",
+    "groq": "groq_api_key",
 }
 
 
@@ -64,6 +65,8 @@ class Settings(BaseSettings):
     google_api_key: SecretStr | None = Field(default=None, validation_alias="GOOGLE_API_KEY")
     xai_api_key: SecretStr | None = Field(default=None, validation_alias="XAI_API_KEY")
     deepseek_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPSEEK_API_KEY")
+    # Groq hosts open models. It is not xAI, which makes Grok.
+    groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
 
     # Signs the API's login tokens. Changing it cancels every token.
     auth_secret: SecretStr | None = None
