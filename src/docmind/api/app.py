@@ -12,6 +12,7 @@ from docmind.api.deps import Services, load_services
 from docmind.api.routes import admin, ask, documents, health
 from docmind.config import get_settings
 from docmind.errors import (
+    AnswerTooLongError,
     DocMindError,
     GenerationError,
     IngestionError,
@@ -44,7 +45,8 @@ async def _on_error(_request: Request, err: Exception) -> JSONResponse:
     code, detail = status.HTTP_500_INTERNAL_SERVER_ERROR, "something went wrong"
     headers: dict[str, str] = {}
     match err:
-        case IngestionError():  # written for the person who sent the document
+        # Written for the person who sent the document or the question.
+        case IngestionError() | AnswerTooLongError():
             code, detail = status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)
         case ModelBusyError():
             code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, str(err)

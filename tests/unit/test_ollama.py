@@ -10,9 +10,10 @@ from ollama import ResponseError
 
 from docmind.config import Settings
 from docmind.domain import ModelAnswer, Quote, Statement
-from docmind.errors import ConfigError, GenerationError, ModelBusyError
+from docmind.errors import AnswerTooLongError, ConfigError, GenerationError, ModelBusyError
 from docmind.generation.generator import Generator, load_generator
-from docmind.generation.ollama import load_ollama, with_clear_errors
+from docmind.generation.ollama import MAX_STATEMENTS, load_ollama, short, with_clear_errors
+from docmind.query.rewrite import StandaloneQuestion
 
 CHUNKS = [Document("Return within 30 days.", metadata={"source": "a.docx", "heading": "Refunds"})]
 QUOTE = Quote(source=1, quote="Return within 30 days.")
@@ -93,5 +94,21 @@ def test_busy_or_slow_gets_a_second_try(error: Exception) -> None:
 
 
 def test_cut_off_answer_is_not_shown() -> None:
-    with pytest.raises(GenerationError, match="length"):
+    with pytest.raises(AnswerTooLongError, match="narrower question"):
         generator(reply("length")).answer("How long?", CHUNKS)
+
+
+def test_only_answers_are_kept_short() -> None:
+    schema = short(ModelAnswer).model_json_schema()
+    assert schema["properties"]["statements"]["maxItems"] == MAX_STATEMENTS
+    assert "maxItems" not in str(ModelAnswer.model_json_schema())
+    assert short(StandaloneQuestion) is StandaloneQuestion
+
+
+@pytest.mark.parametrize(
+    ("count", "partial"), [(MAX_STATEMENTS - 1, False), (MAX_STATEMENTS, True)]
+)
+def test_answer_that_reached_the_limit_is_partial(count: int, partial: bool) -> None:
+    full = REPLY.model_copy(update={"statements": REPLY.statements * count})
+    answer = generator({**reply(), "parsed": full}).answer("Tell me everything.", CHUNKS)
+    assert (len(answer.statements), answer.partial) == (count, partial)

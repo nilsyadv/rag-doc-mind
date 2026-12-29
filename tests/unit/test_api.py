@@ -16,7 +16,7 @@ from qdrant_client import QdrantClient
 from docmind.api.app import create_app
 from docmind.api.auth import Identity, Role, TokenAuth
 from docmind.api.deps import Services
-from docmind.errors import ConfigError, StorageError
+from docmind.errors import AnswerTooLongError, ConfigError, StorageError
 from docmind.generation.generator import Generator
 from docmind.index import ChunkStore
 from docmind.ingestion.chunker import Chunker
@@ -353,6 +353,14 @@ def test_busy_model_asks_the_caller_to_wait(api: TestClient, llm: FakeLlm) -> No
     assert response.status_code == 503
     assert response.headers["retry-after"] == "60"
     assert response.json() == {"detail": "the answer model is busy, try again in a minute"}
+
+
+def test_too_long_answer_asks_for_a_narrower_question(api: TestClient, llm: FakeLlm) -> None:
+    upload(api)
+    llm.error = AnswerTooLongError("the answer was too long, ask a narrower question")
+    response = CALLS[3](api, login())
+    assert response.status_code == 422
+    assert "narrower question" in response.json()["detail"]
 
 
 def test_health_needs_no_token(
