@@ -1,4 +1,4 @@
-.PHONY: install test lint fmt typecheck audit test-integration up down run eval eval-answers
+.PHONY: install test lint fmt typecheck audit test-integration up down run eval eval-answers ragbench
 
 # Every answer model's library, for development. A client needs only `uv sync --extra claude`.
 install:
@@ -27,6 +27,12 @@ eval:
 # Also calls the answer model, which costs money and sends it extracts of the documents.
 eval-answers:
 	uv run python -m evals.run --answers $(ARGS)
+
+# Questions on real financial reports (T2-RAGBench), scored with DeepEval. Needs `make up`.
+# DeepEval is not a dependency, because it needs older versions of libraries that DocMind uses.
+# Downloads 37 MB to data/ragbench the first time. To try it: make ragbench ARGS="--limit 3"
+ragbench:
+	uv run --with deepeval==4.3.7 python -m evals.ragbench $(ARGS)
 
 # Real models and a real Qdrant, so run `make up` first.
 # Downloads about 70 MB to data/models the first time.

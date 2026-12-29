@@ -16,6 +16,7 @@ make typecheck   # mypy --strict on src and evals
 make audit       # pip-audit
 make eval        # search scores on evals/datasets/golden_qa.jsonl and the documents in data/eval (needs make up)
 make eval-answers  # also scores answers; calls the answer model, which costs money
+make ragbench    # T2-RAGBench questions on real financial reports, scored with DeepEval; stores every answer (needs make up)
 make run         # API on 127.0.0.1:8000, test page at /docs (needs make up, DOCMIND_AUTH_SECRET and the answer model's key)
 uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type T] [--tag T]...
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
@@ -51,7 +52,7 @@ src/docmind/
   cache.py                 AnswerCache for repeated questions, exact words only
   safety/                  injection (hidden characters, links)   (+ access, pii: stubs)
   agent/ graph/ mcp_server.py   stubs: docstring only, not built
-evals/                     metrics.py, run.py, datasets/golden_qa.jsonl, datasets/adversarial.jsonl (attacks, run by tests/integration/test_attacks.py), example/ (made up, only to try the tool), reports/ (gitignored)
+evals/                     metrics.py, run.py, datasets/golden_qa.jsonl, datasets/adversarial.jsonl (attacks, run by tests/integration/test_attacks.py), ragbench.py and deepeval_scores.py with datasets/ragbench.jsonl (from T2-RAGBench, CC BY 4.0), example/ (made up, only to try the tool), reports/ (gitignored)
 tests/                     unit/ (fakes), integration/ (real models, opt-in), data/sample.pdf
 scripts/  docs/(architecture.md, decisions.md)  data/ (gitignored)
 ```
