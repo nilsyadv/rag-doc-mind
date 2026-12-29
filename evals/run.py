@@ -13,13 +13,14 @@ from typing import Any
 from langchain_core.documents import Document
 from pydantic import ValidationError
 from qdrant_client import QdrantClient
+from structlog.testing import capture_logs
 
 from docmind.cli import find_files
 from docmind.config import Settings, get_settings
 from docmind.domain import NOT_FOUND, Access, DocumentInfo
 from docmind.embeddings import load_embeddings
-from docmind.errors import DocMindError, GenerationError
-from docmind.generation.generator import load_generator
+from docmind.errors import DocMindError, GenerationError, ModelBusyError
+from docmind.generation.generator import Generator, load_generator
 from docmind.index import ChunkStore, open_store
 from docmind.ingestion.loader import load_file
 from docmind.ingestion.pipeline import open_pipeline
@@ -41,6 +42,8 @@ from evals.metrics import (
 EVALS = Path(__file__).parent
 WHO = Access(client="eval", user="eval")
 CUT_OFFS = (0.0, 0.00002, 0.0001, 0.001, 0.01, 0.1)
+# Says nothing about quality, so these questions are left out of the answer scores.
+NO_REPLY = "no reply"
 
 
 class EvalError(Exception):
@@ -52,12 +55,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--documents", type=Path, default=Path("data/eval"))
     parser.add_argument("--questions", type=Path, default=EVALS / "datasets" / "golden_qa.jsonl")
     parser.add_argument("--answers", action="store_true", help="also call the answer model")
+    parser.add_argument(
+        "--only", type=_range, metavar="FIRST-LAST", help="only these questions, counted from 1"
+    )
     args = parser.parse_args(argv)
     try:
         configure_logging("WARNING")
         # Its own collection, so real documents are never touched.
         settings = get_settings().model_copy(update={"qdrant_collection": "docmind-eval"})
-        report = _evaluate(settings, args.documents, args.questions, with_answers=args.answers)
+        report = _evaluate(
+            settings, args.documents, args.questions, with_answers=args.answers, only=args.only
+        )
     except (DocMindError, EvalError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
@@ -68,14 +76,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+def _range(text: str) -> slice:
+    first, _, last = text.partition("-")
+    if not (first.isdecimal() and last.isdecimal() and 1 <= int(first) <= int(last)):
+        raise argparse.ArgumentTypeError("use two numbers, like 1-12")
+    return slice(int(first) - 1, int(last))
+
+
 def _evaluate(
-    settings: Settings, folder: Path, question_file: Path, with_answers: bool
+    settings: Settings,
+    folder: Path,
+    question_file: Path,
+    with_answers: bool,
+    only: slice | None = None,
 ) -> dict[str, Any]:
     questions = read_questions(question_file)
     if not folder.is_dir():
         raise EvalError(f"put the documents in {folder}")
     files = find_files([folder])
     check_places(questions, files)
+    questions = questions[only] if only else questions
+    if not any(item.source for item in questions):
+        raise EvalError("--only leaves no question with an answer")
     # Before the slow part, so a missing key is reported at once.
     generator = load_generator(settings) if with_answers else None
     questions = _write_out(settings, questions) if with_answers else _without_follow_ups(questions)
@@ -114,27 +136,36 @@ def _evaluate(
 
     if generator:
         print(f"\nAnswers (sending extracts to {settings.llm_provider}, {settings.llm_model_name})")
-        rows = []
-        for item, chunks in zip(questions, ranked, strict=True):
-            kept = _keep(chunks, settings.min_relevance, settings.final_k)
-            try:
-                answer, error = generator.answer(item.question, kept), None
-            except GenerationError as err:
-                answer, error = NOT_FOUND, str(err)
-            rows.append(
-                {
-                    "question": item.question,
-                    "answerable": item.source is not None,
-                    "verdict": error or judge(item, answer, kept).value,
-                    "found": answer.found,
-                    "has_words": has_words(item, answer) if item.must_include else None,
-                    "right_citation": cites_place(item, answer, kept),
-                    "answer": answer.text,
-                }
-            )
+        rows = [
+            _answer(generator, item, _keep(chunks, settings.min_relevance, settings.final_k))
+            for item, chunks in zip(questions, ranked, strict=True)
+        ]
         report["answers"] = {"model": settings.llm_model_name, "questions": rows}
         _print_answers(rows)
     return report
+
+
+def _answer(generator: Generator, item: Question, chunks: Sequence[Document]) -> dict[str, Any]:
+    answer, error = NOT_FOUND, None
+    # The user only sees "not found", so the reason for a rejected answer is in the log alone.
+    with capture_logs() as logs:
+        try:
+            answer = generator.answer(item.question, chunks)
+        except ModelBusyError:
+            error = NO_REPLY
+        except GenerationError as err:
+            error = str(err)
+    rejected = [entry["reason"] for entry in logs if entry["event"] == "answer_rejected"]
+    return {
+        "question": item.question,
+        "answerable": item.source is not None,
+        "verdict": error or judge(item, answer, chunks).value,
+        "rejected": rejected[0] if rejected else None,
+        "found": answer.found,
+        "has_words": has_words(item, answer) if item.must_include else None,
+        "right_citation": cites_place(item, answer, chunks),
+        "answer": answer.text,
+    }
 
 
 def _write_out(settings: Settings, questions: Sequence[Question]) -> list[Question]:
@@ -289,7 +320,10 @@ def _print_search(
             print(f"  {q['rank'] or 'none'} -> {q['rank_after_rerank'] or 'none'}  {q['question']}")
 
 
-def _print_answers(rows: Sequence[dict[str, Any]]) -> None:
+def _print_answers(everything: Sequence[dict[str, Any]]) -> None:
+    rows = [row for row in everything if row["verdict"] != NO_REPLY]
+    if len(rows) < len(everything):
+        print(f"  no reply, so not scored: {len(everything) - len(rows)} of {len(everything)}")
     answerable = [row for row in rows if row["answerable"]]
     others = [row for row in rows if not row["answerable"]]
     scores = {
@@ -302,6 +336,10 @@ def _print_answers(rows: Sequence[dict[str, Any]]) -> None:
     for name, results in scores.items():
         if results:
             print(f"  {name:<28}{share(results):>5.0%}  ({sum(results)} of {len(results)})")
+    rejected = [row for row in rows if row["rejected"]]
+    print(f"  rejected by our own check: {len(rejected)} of {len(rows)}")
+    for row in rejected:
+        print(f"    {row['question']} ({row['rejected']})")
     wrong = [row for row in rows if row["verdict"] != Verdict.RIGHT]
     if wrong:
         print("\nWrong answers")

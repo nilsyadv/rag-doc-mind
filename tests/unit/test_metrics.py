@@ -1,13 +1,27 @@
+import argparse
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from evals.metrics import Question, Verdict, judge, mrr, rank_of, recall_at
-from evals.run import EvalError, _without_follow_ups, check_places, read_questions
+from evals.run import (
+    NO_REPLY,
+    EvalError,
+    _answer,
+    _print_answers,
+    _range,
+    _without_follow_ups,
+    check_places,
+    read_questions,
+)
 from langchain_core.documents import Document
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 from pydantic import ValidationError
 
-from docmind.domain import NOT_FOUND, Answer, Citation, Turn
+from docmind.domain import NOT_FOUND, Answer, Citation, ModelAnswer, Quote, Statement, Turn
+from docmind.generation.generator import Generator
 
 REFUNDS = Document("", metadata={"source": "a.docx", "heading": "Refunds"})
 LEAVE = Document("", metadata={"source": "a.docx", "heading": "Leave"})
@@ -116,3 +130,48 @@ def test_example_is_valid() -> None:
     documents = example / "documents"
     files = {path.name: path for path in documents.iterdir()}
     check_places(read_questions(example / "questions.jsonl"), files)
+
+
+def test_only_takes_a_range_counted_from_one() -> None:
+    assert list(range(1, 25))[_range("1-12")] == list(range(1, 13))
+    assert list(range(1, 25))[_range("13-24")] == list(range(13, 25))
+    for wrong in ("0-3", "5-2", "4", "a-b", ""):
+        with pytest.raises(argparse.ArgumentTypeError):
+            _range(wrong)
+
+
+def asked(reply: ModelAnswer | Exception) -> dict[str, Any]:
+    def model(_messages: Any) -> dict[str, Any]:
+        if isinstance(reply, Exception):
+            raise reply
+        return {"raw": AIMessage(""), "parsed": reply, "parsing_error": None}
+
+    chunk = Document(
+        "Return items within 30 days.", metadata={"source": "a.docx", "heading": "Refunds"}
+    )
+    return _answer(
+        Generator(RunnableLambda(model), pause=lambda _seconds: None), ANSWERABLE, [chunk]
+    )
+
+
+def model_answer(text: str) -> ModelAnswer:
+    statement = Statement(text=text, quotes=[Quote(source=1, quote="within 30 days")])
+    return ModelAnswer(found=True, statements=[statement], partial=False, confidence="high")
+
+
+def test_an_answer_our_check_rejected_says_why() -> None:
+    right = asked(model_answer("Within 30 days."))
+    assert (right["verdict"], right["rejected"]) == (Verdict.RIGHT, None)
+    wrong = asked(model_answer("Within 90 days."))
+    assert wrong["verdict"] == Verdict.WRONGLY_NOT_FOUND
+    assert wrong["rejected"] == "number not in quote"
+
+
+def test_no_reply_is_not_scored(capsys: pytest.CaptureFixture[str]) -> None:
+    right, silent = asked(model_answer("Within 30 days.")), asked(httpx.ReadTimeout("slow"))
+    assert silent["verdict"] == NO_REPLY
+    _print_answers([right, silent])
+    printed = capsys.readouterr().out
+    assert "not scored: 1 of 2" in printed
+    assert "(1 of 1)" in printed
+    assert "Wrong answers" not in printed
