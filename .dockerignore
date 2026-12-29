@@ -1,0 +1,6 @@
+# Everything stays out, so that .env, documents and answers can never end up in an image.
+*
+!pyproject.toml
+!uv.lock
+!src
+**/__pycache__

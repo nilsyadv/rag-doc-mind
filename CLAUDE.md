@@ -9,6 +9,7 @@ Stack: Python 3.12, LangChain (core, qdrant; every stage passes its `Document`),
 ```
 make install     # uv sync with every answer model's library (a client needs only its own: --extra claude)
 make up          # start Qdrant (docker compose)
+make up-all      # Qdrant and the API in Docker, built from Dockerfile (port 8000; Ollama stays on the host)
 make test        # unit tests (no network, no models: all fakes)
 make test-integration  # real models and real Qdrant (run `make up` first)
 make lint        # ruff check + format --check
@@ -54,6 +55,7 @@ src/docmind/
   agent/ graph/ mcp_server.py   stubs: docstring only, not built
 evals/                     metrics.py, run.py, datasets/golden_qa.jsonl, datasets/adversarial.jsonl (attacks, run by tests/integration/test_attacks.py), ragbench.py and deepeval_scores.py with datasets/ragbench.jsonl (from T2-RAGBench, CC BY 4.0), example/ (made up, only to try the tool), reports/ (gitignored)
 tests/                     unit/ (fakes), integration/ (real models, opt-in), data/sample.pdf
+Dockerfile  .dockerignore  docker-compose.yml   the API image (one answer model's library, chosen by DOCMIND_LLM_PROVIDER) and Qdrant
 scripts/  docs/(architecture.md, decisions.md)  data/ (gitignored)
 ```
 

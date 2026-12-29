@@ -13,5 +13,35 @@ services:
       retries: 30
     restart: unless-stopped
 
+  api:
+    build:
+      context: .
+      args:
+        LLM_PROVIDER: ${DOCMIND_LLM_PROVIDER:-claude}
+    # Keys and settings are read when it starts, and are never part of the image.
+    env_file: [{path: .env, required: false}]
+    # These replace .env, because inside a container localhost is the container itself.
+    environment:
+      DOCMIND_QDRANT_URL: http://qdrant:6333
+      DOCMIND_OLLAMA_URL: http://host.docker.internal:11434
+      DOCMIND_DATA_DIR: /data
+    # Docker Desktop has this name already, Linux does not.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # This machine only. Other machines need HTTPS in front of it.
+    ports: ["127.0.0.1:${DOCMIND_PORT:-8000}:8000"]
+    volumes: ["model_data:/data"]
+    depends_on:
+      qdrant: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # The first start downloads about 150 MB of search models.
+      start_period: 5m
+      start_interval: 2s
+    restart: unless-stopped
+
 volumes:
   qdrant_data:
+  model_data:
