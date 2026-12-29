@@ -39,8 +39,6 @@ _PDF_URL = (
     "adf7fe1541ac37351ce1142544d8e3b43010ed92/data/TAT-DQA/test/raw/"
 )
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
-# The source numbers that DocMind adds, such as [1].
-_MARKER = re.compile(r"\[\d+\]")
 
 # written: the answer is in a document. calculated: it must be worked out, which DocMind must
 # not do. not_loaded: its document is not among those searched.
@@ -178,7 +176,7 @@ def result_of(item: Item, answer: Answer) -> Result:
     if item.group == "not_loaded":
         # Even the right number would then come from somewhere else.
         return Result.WRONG
-    said = numbers(_MARKER.sub("", answer.text))
+    said = numbers(answer.text)
     return Result.RIGHT if numbers(item.answer) <= said else Result.WRONG
 
 

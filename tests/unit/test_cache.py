@@ -11,7 +11,7 @@ from qdrant_client import QdrantClient
 
 from docmind.cache import AnswerCache, cache_key
 from docmind.config import Settings
-from docmind.domain import NOT_FOUND, Access, Answer, DocumentInfo
+from docmind.domain import NOT_FOUND, Access, Answer, CheckedStatement, DocumentInfo
 from docmind.errors import GenerationError
 from docmind.generation.generator import Generator, load_generator
 from docmind.index import ChunkStore
@@ -112,7 +112,7 @@ def test_unusable_reply_is_not_remembered(model: CountingModel) -> None:
     with pytest.raises(GenerationError):
         generator.answer("why?", [chunk()])
     model.ending = "end_turn"
-    assert generator.answer("why?", [chunk()]).text == "Answer B. [1]"
+    assert generator.answer("why?", [chunk()]).text == "Answer B."
 
 
 def test_backup_answer_is_not_remembered(model: CountingModel) -> None:
@@ -133,7 +133,7 @@ def test_remembered_answer_is_given_while_the_model_is_busy(model: CountingModel
 
 
 def answer(text: str) -> Answer:
-    return Answer(found=True, text=text)
+    return Answer(found=True, statements=(CheckedStatement(text=text, citations=(1,)),))
 
 
 def test_answers_expire() -> None:

@@ -20,7 +20,16 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import ValidationError
 
-from docmind.domain import NOT_FOUND, Answer, Citation, ModelAnswer, Quote, Statement, Turn
+from docmind.domain import (
+    NOT_FOUND,
+    Answer,
+    CheckedStatement,
+    Citation,
+    ModelAnswer,
+    Quote,
+    Statement,
+    Turn,
+)
 from docmind.generation.generator import Generator
 
 REFUNDS = Document("", metadata={"source": "a.docx", "heading": "Refunds"})
@@ -60,7 +69,12 @@ def test_search_scores() -> None:
 
 def answer(text: str, number: int) -> Answer:
     citation = Citation(number=number, source="a.docx", place="a.docx", quotes=())
-    return Answer(found=True, text=text, confidence="high", citations=(citation,))
+    return Answer(
+        found=True,
+        statements=(CheckedStatement(text=text, citations=(number,)),),
+        confidence="high",
+        citations=(citation,),
+    )
 
 
 ANSWERABLE = question(source="a.docx", heading="Refunds", must_include=("30 days",))

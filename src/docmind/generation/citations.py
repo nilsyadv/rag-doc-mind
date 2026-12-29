@@ -7,14 +7,22 @@ from html import unescape
 
 from langchain_core.documents import Document
 
-from docmind.domain import NOT_FOUND, Answer, Citation, ModelAnswer, Quote, Statement
+from docmind.domain import (
+    NOT_FOUND,
+    Answer,
+    CheckedStatement,
+    Citation,
+    ModelAnswer,
+    Quote,
+    Statement,
+)
 from docmind.logging import get_logger
 from docmind.safety.injection import clean_links, clean_text
 from docmind.utils import place_of
 
 log = get_logger(__name__)
 
-# The code adds these, so one written by the model is removed.
+# The code says which sources prove a statement, so numbers written by the model are removed.
 _MARKER = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
 
 # A shorter quote, such as "the staff", would prove nothing.
@@ -71,7 +79,7 @@ def check_answer(reply: ModelAnswer, chunks: Sequence[Document], question: str) 
         if not reply.statements:
             raise _Unsupported("no statement")
         statements = [_with_right_sources(statement, sources) for statement in reply.statements]
-        text = " ".join(_check(statement, sources, files, question) for statement in statements)
+        checked = tuple(_check(statement, sources, files, question) for statement in statements)
     except _Unsupported as reason:
         log.warning("answer_rejected", reason=str(reason), statements=len(reply.statements))
         return NOT_FOUND
@@ -92,7 +100,7 @@ def check_answer(reply: ModelAnswer, chunks: Sequence[Document], question: str) 
     )
     return Answer(
         found=True,
-        text=text,
+        statements=checked,
         partial=reply.partial,
         confidence=reply.confidence,
         citations=citations,
@@ -123,8 +131,7 @@ def _with_right_source(quote: Quote, sources: Sequence[str]) -> Quote:
 
 def _check(
     statement: Statement, sources: Sequence[str], files: Sequence[str], question: str
-) -> str:
-    """The statement with its source numbers added."""
+) -> CheckedStatement:
     # The sources are sent escaped, so models copy "&amp;" for "&".
     text = clean_text(unescape(statement.text))
     text = clean_links(_MARKER.sub("", text), sources).strip()
@@ -148,7 +155,7 @@ def _check(
             {files[number - 1] for number in cited}, files, sources, question
         ):
             raise _Unsupported("another document has the names in the question")
-    return f"{text} {''.join(f'[{number}]' for number in cited)}"
+    return CheckedStatement(text=text, citations=tuple(cited))
 
 
 def _only_repeats_question(text: str, quoted: str, question: str, cited: str) -> bool:

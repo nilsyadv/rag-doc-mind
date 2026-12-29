@@ -3,7 +3,7 @@ import json
 import pytest
 from langchain_core.documents import Document
 
-from docmind.domain import NOT_FOUND, Answer, ModelAnswer, Quote, Statement
+from docmind.domain import NOT_FOUND, Answer, CheckedStatement, ModelAnswer, Quote, Statement
 from docmind.generation.citations import check_answer
 
 RETURNS = "Items can be returned within 30 days. Sale items cannot be returned."
@@ -33,7 +33,11 @@ def test_citations_are_built_from_the_quotes() -> None:
         said("Not for sale items.", (1, "Sale items cannot be returned.")),
         partial=True,
     )
-    assert answer.text == "You get 1000 euros, and 30 days. [1][2] Not for sale items. [1]"
+    assert answer.statements == (
+        CheckedStatement(text="You get 1000 euros, and 30 days.", citations=(1, 2)),
+        CheckedStatement(text="Not for sale items.", citations=(1,)),
+    )
+    assert answer.text == "You get 1000 euros, and 30 days. Not for sale items."
     assert answer.partial
     assert [(c.number, c.source, c.quotes) for c in answer.citations] == [
         (1, "a.docx", (GOOD_QUOTE[1], "Sale items cannot be returned.")),
@@ -157,7 +161,7 @@ def test_changed_words_and_numbers_are_still_rejected(quote: str) -> None:
 
 def test_real_quote_with_the_wrong_number_cites_its_own_source() -> None:
     answer = check(said("Within 30 days.", (2, GOOD_QUOTE[1])))
-    assert answer.text == "Within 30 days. [1]"
+    assert answer.statements == (CheckedStatement(text="Within 30 days.", citations=(1,)),)
     assert [(c.number, c.source, c.quotes) for c in answer.citations] == [
         (1, "a.docx", (GOOD_QUOTE[1],))
     ]
@@ -165,7 +169,7 @@ def test_real_quote_with_the_wrong_number_cites_its_own_source() -> None:
 
 def test_escaped_signs_are_shown_as_people_write_them() -> None:
     answer = check_split(said("Ask Smith &amp; Sons.", (4, "Ask Smith &amp; Sons &lt;Ltd&gt;")))
-    assert answer.text == "Ask Smith & Sons. [4]"
+    assert answer.text == "Ask Smith & Sons."
     assert answer.citations[0].quotes == ("Ask Smith & Sons <Ltd>",)
 
 

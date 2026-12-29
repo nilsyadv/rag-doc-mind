@@ -8,7 +8,15 @@ from langchain_core.documents import Document
 from docmind import cli
 from docmind.api.auth import Identity, Role, TokenAuth
 from docmind.cli import main
-from docmind.domain import NOT_FOUND, Access, Answer, Citation, DocumentInfo, SearchFilter
+from docmind.domain import (
+    NOT_FOUND,
+    Access,
+    Answer,
+    CheckedStatement,
+    Citation,
+    DocumentInfo,
+    SearchFilter,
+)
 from docmind.errors import IngestionError, StorageError
 from docmind.ingestion.pipeline import Outcome
 
@@ -214,11 +222,14 @@ def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
     return fake
 
 
+YES = (CheckedStatement(text="Yes.", citations=(2,)),)
+
+
 def test_ask_prints_the_answer_and_its_sources(
     service: FakeService, capsys: pytest.CaptureFixture[str]
 ) -> None:
     citation = Citation(number=2, source="a.pdf", place="a.pdf, page 4", quotes=("Yes, it is.",))
-    service.reply = Answer(found=True, text="Yes. [2]", confidence="high", citations=(citation,))
+    service.reply = Answer(found=True, statements=YES, confidence="high", citations=(citation,))
     assert main(["ask", "why?", "--client", "acme", "--user", "asha", "--tag", "hr"]) == 0
     assert capsys.readouterr().out == (
         'Yes. [2]\n\nSources\n[2] a.pdf, page 4\n    "Yes, it is."\n'
@@ -230,7 +241,7 @@ def test_ask_prints_the_answer_and_its_sources(
 def test_ask_says_when_the_answer_is_partial(
     service: FakeService, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    service.reply = Answer(found=True, text="Yes. [2]", partial=True)
+    service.reply = Answer(found=True, statements=YES, partial=True)
     assert main(["ask", "why?", "--client", "acme", "--user", "asha"]) == 0
     assert "answer only part of the question" in capsys.readouterr().out
 

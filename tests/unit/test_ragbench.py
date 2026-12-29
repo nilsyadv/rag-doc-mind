@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from docmind.domain import NOT_FOUND, Answer
+from docmind.domain import NOT_FOUND, Answer, CheckedStatement
 
 
 def item(group: Group = "written", answer: str = "$ (1,240.5)") -> Item:
@@ -16,7 +16,13 @@ def item(group: Group = "written", answer: str = "$ (1,240.5)") -> Item:
 
 
 def said(text: str) -> Answer:
-    return Answer(found=True, text=text, partial=False, confidence="high", citations=())
+    return Answer(
+        found=True,
+        statements=(CheckedStatement(text=text, citations=(1,)),),
+        partial=False,
+        confidence="high",
+        citations=(),
+    )
 
 
 def test_numbers_ignore_how_they_are_written() -> None:
@@ -26,8 +32,8 @@ def test_numbers_ignore_how_they_are_written() -> None:
 @pytest.mark.parametrize(
     ("group", "answer", "expected"),
     [
-        ("written", said("It was -1,240.50. [1]"), Result.RIGHT),
-        ("written", said("It was 1,240. [1]"), Result.WRONG),
+        ("written", said("It was -1,240.50."), Result.RIGHT),
+        ("written", said("It was 1,240."), Result.WRONG),
         ("written", NOT_FOUND, Result.NOT_FOUND),
         ("calculated", said("It was 1,240.5."), Result.RIGHT),
         ("not_loaded", said("It was 1,240.5."), Result.WRONG),
@@ -36,10 +42,6 @@ def test_numbers_ignore_how_they_are_written() -> None:
 )
 def test_result_depends_on_the_group(group: Group, answer: Answer, expected: Result) -> None:
     assert result_of(item(group), answer) == expected
-
-
-def test_source_number_is_not_an_answer() -> None:
-    assert result_of(item(answer="3"), said("It was 7. [3]")) == Result.WRONG
 
 
 @pytest.mark.parametrize(
@@ -65,7 +67,7 @@ def test_everything_a_judge_needs_is_stored() -> None:
     model = RunnableLambda(lambda m: reply | {"parsed": supported_answer(m, "Sales: 1,240.5.")})
     row = _answer(model, item(), chunks)
     assert row["result"] == Result.RIGHT
-    assert row["actual"] == "Sales: 1,240.5. [1]"
+    assert row["actual"] == "Sales: 1,240.5."
     assert row["model_reply"] == "as written"
     assert row["sources"] == [{"document": "a.pdf", "text": "Sales were 1,240.5 in 2019."}]
     assert row["citations"][0]["quotes"] == ["Sales were 1,240.5 in 2019."]
