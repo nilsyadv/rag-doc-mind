@@ -93,7 +93,7 @@ def test_escaped_address_is_recognised() -> None:
 def answer(text: str) -> str:
     statement = Statement(text=text, quotes=[Quote(source=1, quote=SOURCE)])
     reply = ModelAnswer(found=True, statements=[statement], partial=False, confidence="high")
-    return check_answer(reply, [Document(SOURCE, metadata={"source": "a.txt"})]).text
+    return check_answer(reply, [Document(SOURCE, metadata={"source": "a.txt"})], "").text
 
 
 def test_answers_are_cleaned_and_keep_their_citations() -> None:

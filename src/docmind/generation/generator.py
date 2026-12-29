@@ -36,7 +36,7 @@ class Generator:
             return saved
 
         reply = self._caller.ask(build_messages(question, chunks))
-        answer = check_answer(reply.parsed, chunks)
+        answer = check_answer(reply.parsed, chunks, question)
         log.info(
             "question_answered",
             answered_by=reply.answered_by,
