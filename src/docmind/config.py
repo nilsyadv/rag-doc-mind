@@ -14,9 +14,10 @@ from docmind.errors import ConfigError
 _MARKER_TOKENS = 2
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
-LlmProvider = Literal["claude", "gemini", "grok", "deepseek"]
+LlmProvider = Literal["claude", "gemini", "grok", "deepseek", "ollama"]
 
 _DEFAULT_CLAUDE_MODEL = "claude-opus-5-6"
+# Ollama runs on our own machine and needs no key.
 _KEY_FIELDS: dict[LlmProvider, str] = {
     "claude": "anthropic_api_key",
     "gemini": "google_api_key",
@@ -54,6 +55,9 @@ class Settings(BaseSettings):
     # Answers kept in memory by the API for repeated questions. 0 turns this off.
     answer_cache_size: int = Field(default=1000, ge=0)
     answer_cache_hours: int = Field(default=24, ge=1)
+
+    # Only used with the ollama provider. Document text is sent to this address.
+    ollama_url: str = "http://localhost:11434"
 
     # Unprefixed because these are the names the providers' own tools already use.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
@@ -96,13 +100,16 @@ class Settings(BaseSettings):
         return self.llm_model or default
 
     @property
-    def llm_api_key_name(self) -> str:
-        return _KEY_FIELDS[self.llm_provider].upper()
+    def llm_api_key(self) -> SecretStr | None:
+        field = _KEY_FIELDS.get(self.llm_provider)
+        key: SecretStr | None = getattr(self, field) if field else None
+        return key
 
     @property
-    def llm_api_key(self) -> SecretStr | None:
-        key: SecretStr | None = getattr(self, _KEY_FIELDS[self.llm_provider])
-        return key
+    def missing_llm_key(self) -> str | None:
+        """The variable that must still be set to use the provider."""
+        field = _KEY_FIELDS.get(self.llm_provider)
+        return field.upper() if field and self.llm_api_key is None else None
 
     @property
     def models_dir(self) -> Path:

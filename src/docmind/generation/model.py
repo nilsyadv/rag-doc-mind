@@ -61,7 +61,9 @@ class ModelCaller[T: BaseModel]:
         answered_by, reply = self._try_twice(messages)
         raw, parsed = reply["raw"], reply["parsed"]
         details = raw.response_metadata
-        ending = str(details.get("stop_reason") or details.get("finish_reason") or "").lower()
+        # Claude, then Ollama, then the others.
+        names = ("stop_reason", "done_reason", "finish_reason")
+        ending = next((str(details[name]).lower() for name in names if details.get(name)), "")
         if ending in _BAD_ENDINGS or not isinstance(parsed, self._schema):
             raise GenerationError(f"the answer model gave no usable answer ({ending or 'unknown'})")
         usage = raw.usage_metadata or {}
@@ -81,6 +83,8 @@ class ModelCaller[T: BaseModel]:
 def _call(name: str, model: StructuredModel, messages: list[BaseMessage]) -> dict[str, Any]:
     try:
         return model.invoke(messages)
+    except GenerationError:  # from ollama.py, already clear
+        raise
     except Exception as err:  # not every library error is a ModelError
         kind = type(err).__name__
         if _is_temporary(err):
@@ -108,9 +112,20 @@ def load_models(
         raise ConfigError(f"set DOCMIND_LLM_MODEL in .env to use {settings.llm_provider}")
     backup = settings.llm_backup_model
     return (
-        _structured(_load_model(settings, settings.llm_model_name, timeout_s), schema),
-        _structured(_load_model(settings, backup, timeout_s), schema) if backup else None,
+        _load_structured(settings, settings.llm_model_name, timeout_s, schema),
+        _load_structured(settings, backup, timeout_s, schema) if backup else None,
     )
+
+
+def _load_structured(
+    settings: Settings, name: str, timeout_s: int, schema: type[BaseModel]
+) -> StructuredModel:
+    model = _structured(_load_model(settings, name, timeout_s), schema)
+    if settings.llm_provider == "ollama":
+        from docmind.generation.ollama import with_clear_errors
+
+        return with_clear_errors(model, name)
+    return model
 
 
 def _structured(model: BaseChatModel, schema: type[BaseModel]) -> StructuredModel:
@@ -120,12 +135,12 @@ def _structured(model: BaseChatModel, schema: type[BaseModel]) -> StructuredMode
 
 
 def _load_model(settings: Settings, name: str, timeout_s: int) -> BaseChatModel:
-    provider, key = settings.llm_provider, settings.llm_api_key
-    if key is None:
-        raise ConfigError(f"set {settings.llm_api_key_name} in .env to use {provider}")
+    provider = settings.llm_provider
+    if missing := settings.missing_llm_key:
+        raise ConfigError(f"set {missing} in .env to use {provider}")
     options: dict[str, Any] = {
         "model": name,
-        "api_key": key,
+        "api_key": settings.llm_api_key,
         "max_tokens": _MAX_TOKENS,
         "timeout": timeout_s,
         # ModelCaller does the second try. The library's own would add to the wait.
@@ -150,5 +165,9 @@ def _load_model(settings: Settings, name: str, timeout_s: int) -> BaseChatModel:
                 from langchain_deepseek import ChatDeepSeek
 
                 return ChatDeepSeek(**options)
+            case "ollama":
+                from docmind.generation.ollama import load_ollama
+
+                return load_ollama(name, settings.ollama_url, timeout_s)
     except ImportError as err:
         raise ConfigError(f"run `uv sync --extra {provider}` to use {provider}") from err
