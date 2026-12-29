@@ -9,11 +9,13 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from docmind.accounts import RecordLine
 from docmind.api.deps import Services, load_services
-from docmind.api.routes import accounts, admin, ask, documents, health
+from docmind.api.routes import accounts, admin, ask, documents, health, record
 from docmind.config import get_settings
 from docmind.errors import (
     AccountExistsError,
@@ -43,7 +45,7 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     app = FastAPI(title="DocMind")
     app.state.services = services
-    for route in (accounts, admin, ask, documents, health):
+    for route in (accounts, admin, ask, documents, health, record):
         app.include_router(route.router)
     for kind in (DocMindError, StarletteHTTPException, RequestValidationError):
         app.add_exception_handler(kind, _on_error)
@@ -108,6 +110,18 @@ class BodyLimit:
         await self._app(scope, limited, send)
 
 
+async def _finish_record(scope: Scope, code: int) -> None:
+    """Before the reply, so that whoever gets it can already see the result in the record."""
+    line: RecordLine | None = scope.get("state", {}).get("record_line")
+    if line is None:
+        return
+    try:
+        await run_in_threadpool(line.finish, code)
+    except StorageError as err:
+        # The action has happened, and its line is there without a result.
+        log.error("record_not_finished", reason=str(err))
+
+
 class RequestLog:
     """Gives each request a track id, and logs its result and times without any of its content."""
 
@@ -127,6 +141,7 @@ class RequestLog:
             nonlocal code, replied
             if message["type"] == "http.response.start":
                 code, replied = message["status"], True
+                await _finish_record(scope, code)
                 message["headers"] = [
                     *message.get("headers", []),
                     (b"x-track-id", track_id.encode()),

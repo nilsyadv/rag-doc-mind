@@ -9,7 +9,7 @@ from textwrap import shorten
 
 from pydantic import TypeAdapter, ValidationError
 
-from docmind.accounts import AccountName, open_accounts
+from docmind.accounts import AccountName, Accounts, RecordLine, open_accounts
 from docmind.api.auth import load_auth
 from docmind.config import Settings, get_settings
 from docmind.domain import Access, DocumentInfo, Role, SearchFilter
@@ -109,6 +109,15 @@ def _who_and_where(args: argparse.Namespace) -> tuple[Access, SearchFilter]:
     return access, SearchFilter(source=args.source, doc_type=args.type, tags=args.tag)
 
 
+# The record keeps HTTP results, and this one means that it worked.
+_DONE = 200
+
+
+def _start_action(accounts: Accounts, client: str, user: str, action: str) -> RecordLine:
+    # No user can have this name, because of its brackets.
+    return accounts.start_action(client, "(terminal)", None, action, f"{client}/{user}")
+
+
 def _prepare_user(args: argparse.Namespace) -> Command:
     try:
         client, user = TypeAdapter(tuple[AccountName, AccountName]).validate_python(
@@ -120,6 +129,8 @@ def _prepare_user(args: argparse.Namespace) -> Command:
 
     def run(settings: Settings) -> int:
         accounts = open_accounts(settings)
+        line = _start_action(accounts, client, user, "add or change user")
+        line.describe(role=role)
         try:
             accounts.add_client(client)
         except AccountExistsError:
@@ -128,6 +139,7 @@ def _prepare_user(args: argparse.Namespace) -> Command:
             accounts.add_user(client, user, role)
         except AccountExistsError:
             accounts.change_user(client, user, role, active=True)
+        line.finish(_DONE)
         print(f"{user} of {client} can log in as {role}")
         return 0
 
@@ -136,7 +148,12 @@ def _prepare_user(args: argparse.Namespace) -> Command:
 
 def _prepare_token(args: argparse.Namespace) -> Command:
     def run(settings: Settings) -> int:
-        print(load_auth(settings).create(args.client, args.user))
+        accounts = open_accounts(settings)
+        auth = load_auth(settings, accounts)
+        line = _start_action(accounts, args.client, args.user, "create token")
+        token = auth.create(args.client, args.user)
+        line.finish(_DONE)
+        print(token)
         return 0
 
     return run

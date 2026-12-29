@@ -77,6 +77,8 @@ class Settings(BaseSettings):
     questions_per_minute: int = Field(default=10, ge=1)
     questions_per_day: int = Field(default=200, ge=1)
     max_documents: int = Field(default=100, ge=1)
+    # How long to keep the record of who did what.
+    record_days: int = Field(default=90, ge=1)
 
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr | None = None
