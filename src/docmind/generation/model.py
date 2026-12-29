@@ -12,7 +12,7 @@ from langchain_core.runnables import Runnable
 from pydantic import BaseModel
 
 from docmind.config import Settings
-from docmind.errors import ConfigError, GenerationError, ModelBusyError
+from docmind.errors import AnswerTooLongError, ConfigError, GenerationError, ModelBusyError
 from docmind.logging import get_logger
 
 log = get_logger(__name__)
@@ -21,12 +21,12 @@ log = get_logger(__name__)
 _MAX_TOKENS = 16_000
 _PAUSE_S = 2
 
-# How providers say that a reply was refused, cut off or does not match the format.
+# How providers say that a reply was cut off.
+_CUT_OFF = {"max_tokens", "length"}
+# How they say that it was refused or does not match the format.
 _BAD_ENDINGS = {
     "refusal",
     "schema_enforcement_failed",
-    "max_tokens",
-    "length",
     "content_filter",
     "safety",
 }
@@ -64,6 +64,8 @@ class ModelCaller[T: BaseModel]:
         # Claude, then Ollama, then the others.
         names = ("stop_reason", "done_reason", "finish_reason")
         ending = next((str(details[name]).lower() for name in names if details.get(name)), "")
+        if ending in _CUT_OFF:
+            raise AnswerTooLongError("the answer was too long, ask a narrower question")
         if ending in _BAD_ENDINGS or not isinstance(parsed, self._schema):
             raise GenerationError(f"the answer model gave no usable answer ({ending or 'unknown'})")
         usage = raw.usage_metadata or {}
@@ -120,12 +122,12 @@ def load_models(
 def _load_structured(
     settings: Settings, name: str, timeout_s: int, schema: type[BaseModel]
 ) -> StructuredModel:
-    model = _structured(_load_model(settings, name, timeout_s), schema)
+    model = _load_model(settings, name, timeout_s)
     if settings.llm_provider == "ollama":
-        from docmind.generation.ollama import with_clear_errors
+        from docmind.generation.ollama import short, with_clear_errors
 
-        return with_clear_errors(model, name)
-    return model
+        return with_clear_errors(_structured(model, short(schema)), name)
+    return _structured(model, schema)
 
 
 def _structured(model: BaseChatModel, schema: type[BaseModel]) -> StructuredModel:

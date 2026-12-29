@@ -33,5 +33,9 @@ class GenerationError(DocMindError):
     """The LLM call failed or returned unusable output."""
 
 
+class AnswerTooLongError(GenerationError):
+    """The LLM reached its limit before it finished. A narrower question can help."""
+
+
 class ModelBusyError(GenerationError):
     """The LLM is overloaded or too slow. Trying again later can help."""

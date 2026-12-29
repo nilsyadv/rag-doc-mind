@@ -16,7 +16,7 @@ from langchain_core.runnables import RunnableLambda
 
 from docmind.config import Settings
 from docmind.domain import NOT_FOUND, CheckedStatement, Citation, ModelAnswer, Quote, Statement
-from docmind.errors import ConfigError, GenerationError, ModelBusyError
+from docmind.errors import AnswerTooLongError, ConfigError, GenerationError, ModelBusyError
 from docmind.generation.context import build_messages
 from docmind.generation.generator import Generator, load_generator
 
@@ -96,12 +96,16 @@ def test_model_is_not_called_without_chunks() -> None:
         (None, "end_turn"),
         (None, "refusal"),
         (reply(), "schema_enforcement_failed"),
-        (reply(), "max_tokens"),
     ],
 )
 def test_unusable_reply_is_an_error(parsed: ModelAnswer | None, stop_reason: str) -> None:
     with pytest.raises(GenerationError, match=stop_reason):
         generator(FakeModel(parsed, stop_reason)).answer("How long?", CHUNKS)
+
+
+def test_cut_off_reply_asks_for_a_narrower_question() -> None:
+    with pytest.raises(AnswerTooLongError, match="narrower question"):
+        generator(FakeModel(reply(), "max_tokens")).answer("How long?", CHUNKS)
 
 
 def test_failed_call_is_reported_without_its_content() -> None:

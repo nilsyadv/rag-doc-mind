@@ -9,14 +9,33 @@ from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_ollama import ChatOllama
 from ollama import ResponseError
+from pydantic import BaseModel, Field
 
+from docmind.domain import ModelAnswer, Quote, Statement
 from docmind.errors import GenerationError
 
 # Ollama cuts a longer prompt without an error, so sources would go missing. The usual
 # prompt is about 3,000 tokens. A larger context needs more memory.
 _CONTEXT_TOKENS = 16_384
-# Part of the context. Stops a small model that repeats itself without end.
-_MAX_TOKENS = 4_096
+# Part of the context. A usual answer has about 250, and a slow machine writes 10 a second.
+_MAX_TOKENS = 1_500
+# A small model answers a broad question with everything it finds, until it is cut off. Ollama
+# enforces these while the model writes, so it finishes its answer instead.
+MAX_STATEMENTS = 6
+_MAX_QUOTES = 2
+
+
+# Not docstrings, for the same reason as in domain.py.
+class _ShortStatement(Statement):
+    quotes: list[Quote] = Field(max_length=_MAX_QUOTES)
+
+
+class ShortAnswer(ModelAnswer):
+    statements: list[_ShortStatement] = Field(max_length=MAX_STATEMENTS)  # type: ignore[assignment]  # narrower, and only read
+
+
+def short(schema: type[BaseModel]) -> type[BaseModel]:
+    return ShortAnswer if schema is ModelAnswer else schema
 
 
 def load_ollama(name: str, url: str, timeout_s: int) -> BaseChatModel:
@@ -36,11 +55,14 @@ def load_ollama(name: str, url: str, timeout_s: int) -> BaseChatModel:
 def with_clear_errors(
     model: Runnable[list[BaseMessage], dict[str, Any]], name: str
 ) -> Runnable[list[BaseMessage], dict[str, Any]]:
-    """Ollama's library does not use LangChain's error types, so say here what went wrong."""
+    """Ollama's library does not use LangChain's error types, so say here what went wrong.
+
+    An answer that reached the limit of statements is marked as partial.
+    """
 
     def ask(messages: list[BaseMessage]) -> dict[str, Any]:
         try:
-            return model.invoke(messages)
+            return _mark_if_full(model.invoke(messages))
         except httpx.ConnectError as err:
             raise GenerationError(
                 "Ollama is not running, start it or check DOCMIND_OLLAMA_URL"
@@ -53,3 +75,11 @@ def with_clear_errors(
             raise
 
     return RunnableLambda(ask)
+
+
+def _mark_if_full(reply: dict[str, Any]) -> dict[str, Any]:
+    answer = reply["parsed"]
+    if isinstance(answer, ModelAnswer) and len(answer.statements) >= MAX_STATEMENTS:
+        # The model may have had more to say.
+        return {**reply, "parsed": answer.model_copy(update={"partial": True})}
+    return reply
