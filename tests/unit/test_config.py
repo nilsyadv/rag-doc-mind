@@ -12,6 +12,8 @@ def test_defaults_match_documented_pipeline() -> None:
     settings = get_settings()
     assert (settings.chunk_size, settings.chunk_overlap_percent) == (400, 20)
     assert (settings.retrieve_k, settings.final_k) == (20, 5)
+    # A cut-off hid right answers in tests.
+    assert settings.min_relevance == 0
     assert settings.anthropic_api_key is None
 
 

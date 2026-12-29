@@ -89,10 +89,10 @@ class Settings(BaseSettings):
 
     # Can be changed without re-indexing, but min_relevance must then be set again.
     rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
-    # Only removes clearly unrelated chunks. This model orders chunks well, but scores a right
-    # one worded differently from the question almost as low as a wrong one, so a higher
-    # value hides answers. Not yet tuned on real questions.
-    min_relevance: float = Field(default=0.00002, ge=0, le=1)
+    # Off by default. The model orders chunks well, but scores a right one worded differently
+    # from the question almost as low as a wrong one, so a cut-off hides answers. In tests even
+    # 0.00002 did, and it never left out every chunk when there was no answer.
+    min_relevance: float = Field(default=0, ge=0, le=1)
 
     @property
     def llm_model_name(self) -> str | None:
