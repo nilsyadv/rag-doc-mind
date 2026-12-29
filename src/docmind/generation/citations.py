@@ -36,12 +36,29 @@ _ENDS = " .,;:\"'"
 _NUMBER = re.compile(r"\d+(?:\.\d+)*")
 _THOUSANDS = re.compile(r"(?<=\d)[,'](?=\d{3}(?!\d))")
 
+# In PDF tables the sign often stands alone in its own column, or only in the first row.
+_SIGN_SPACE = re.compile(r"(?<=[$€£¥])\s+(?=[\d(])")
+_DOLLAR = re.compile(r"\$\s*(?=[\d(])")
+_OTHER_MONEY = re.compile("[€£¥]")
+# An answer with one of these may be the model's own calculation. English only.
+_CALCULATED = re.compile(
+    r"\b(?:average|mean|sum|total(?:s|ed)?|combined|ratio|growth|grew|rose|fell|more|less|higher"
+    r"|lower|(?:differ|chang|increas|decreas|declin|drop|reduc)\w*)\b"
+)
+# Names in a question, such as those of a company. Words that also start questions are not names,
+# nor are words that many companies share.
+_NAME = re.compile(r"\b[A-Z]\w{2,}")
+_NOT_NAME = re.compile(
+    "are|can|company|corp|corporation|could|did|does|for|from|group|had|has|have|how|inc|limited"
+    "|ltd|plc|should|the|was|were|what|when|where|which|who|whose|why|will|would"
+)
+
 
 class _Unsupported(Exception):
     """The message is the reason for the log. It never holds text from the answer."""
 
 
-def check_answer(reply: ModelAnswer, chunks: Sequence[Document]) -> Answer:
+def check_answer(reply: ModelAnswer, chunks: Sequence[Document], question: str) -> Answer:
     """One unsupported statement makes the whole answer not found.
 
     Leaving it out could change the meaning of the rest, such as by losing an exception.
@@ -49,11 +66,12 @@ def check_answer(reply: ModelAnswer, chunks: Sequence[Document]) -> Answer:
     if not reply.found:
         return NOT_FOUND
     sources = [clean_text(chunk.page_content) for chunk in chunks]
+    files = [chunk.metadata["source"] for chunk in chunks]
     try:
         if not reply.statements:
             raise _Unsupported("no statement")
         statements = [_with_right_sources(statement, sources) for statement in reply.statements]
-        text = " ".join(_check(statement, sources) for statement in statements)
+        text = " ".join(_check(statement, sources, files, question) for statement in statements)
     except _Unsupported as reason:
         log.warning("answer_rejected", reason=str(reason), statements=len(reply.statements))
         return NOT_FOUND
@@ -82,21 +100,30 @@ def check_answer(reply: ModelAnswer, chunks: Sequence[Document]) -> Answer:
 
 
 def _with_right_sources(statement: Statement, sources: Sequence[str]) -> Statement:
-    """Models sometimes copy a quote correctly but give the number of another source."""
+    """Repairs two small mistakes in copying: the number of another source, and an added "$"."""
     quotes = [_with_right_source(quote, sources) for quote in statement.quotes]
     return statement.model_copy(update={"quotes": quotes})
 
 
 def _with_right_source(quote: Quote, sources: Sequence[str]) -> Quote:
-    if not 1 <= quote.source <= len(sources) or _is_quoted(quote.quote, sources[quote.source - 1]):
+    if not 1 <= quote.source <= len(sources):
         return quote
-    for number, source in enumerate(sources, start=1):
-        if _is_quoted(quote.quote, source):
-            return quote.model_copy(update={"source": number})
+    # The source that the model named comes first.
+    order = sorted(range(1, len(sources) + 1), key=lambda number: number != quote.source)
+    for text in (quote.quote, _DOLLAR.sub("", quote.quote)):
+        for number in order:
+            source = sources[number - 1]
+            # "$5" must not pass for "€5".
+            if text != quote.quote and _OTHER_MONEY.search(source):
+                continue
+            if _is_quoted(text, source):
+                return Quote(source=number, quote=text)
     return quote
 
 
-def _check(statement: Statement, sources: Sequence[str]) -> str:
+def _check(
+    statement: Statement, sources: Sequence[str], files: Sequence[str], question: str
+) -> str:
     """The statement with its source numbers added."""
     # The sources are sent escaped, so models copy "&amp;" for "&".
     text = clean_text(unescape(statement.text))
@@ -110,10 +137,45 @@ def _check(statement: Statement, sources: Sequence[str]) -> str:
             raise _Unsupported("no such source")
         if not _is_quoted(quote.quote, sources[quote.source - 1]):
             raise _Unsupported("quote not in source")
-    if not _numbers(text) <= _numbers(" | ".join(quote.quote for quote in statement.quotes)):
-        raise _Unsupported("number not in quote")
     cited = sorted({quote.source for quote in statement.quotes})
+    quoted = " | ".join(quote.quote for quote in statement.quotes)
+    if not _numbers(text) <= _numbers(quoted):
+        if not _only_repeats_question(
+            text, quoted, question, " | ".join(sources[number - 1] for number in cited)
+        ):
+            raise _Unsupported("number not in quote")
+        if _other_file_fits_better(
+            {files[number - 1] for number in cited}, files, sources, question
+        ):
+            raise _Unsupported("another document has the names in the question")
     return f"{text} {''.join(f'[{number}]' for number in cited)}"
+
+
+def _only_repeats_question(text: str, quoted: str, question: str, cited: str) -> bool:
+    """Whether the numbers that are not quoted only repeat the question, such as "in 2019".
+
+    A row of a table rarely holds its year. The cited sources must still hold it, and the answer
+    itself must be quoted.
+    """
+    said, asked = _numbers(text), _numbers(question)
+    new_words = set(_CALCULATED.findall(_plain(text))) - set(_CALCULATED.findall(_plain(quoted)))
+    return (
+        not new_words
+        and said - _numbers(quoted) <= asked & _numbers(cited)
+        and bool((said - asked) & _numbers(quoted))
+    )
+
+
+def _other_file_fits_better(
+    cited: set[str], files: Sequence[str], sources: Sequence[str], question: str
+) -> bool:
+    """A row such as "Net income 2,899" looks the same in every company's report."""
+    words = {word.casefold() for word in _NAME.findall(question)}
+    names = {word for word in words if not _NOT_NAME.fullmatch(word)}
+    held: dict[str, set[str]] = {}
+    for file, source in zip(files, sources, strict=True):
+        held.setdefault(file, set()).update(names & set(re.findall(r"\w+", source.casefold())))
+    return max(map(len, held.values())) > max(len(held[file]) for file in cited)
 
 
 def _is_quoted(quote: str, source: str) -> bool:
@@ -147,4 +209,6 @@ def _plain(text: str) -> str:
     """Without differences that do not matter: capitals, spacing, quote marks, digit styles."""
     text = unicodedata.normalize("NFKC", unescape(clean_text(text))).translate(_SAME_MARKS)
     text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
+    # The replacement character stands for what the PDF reader could not read.
+    text = _SIGN_SPACE.sub("", text.replace("\ufffd", " "))
     return " ".join(text.casefold().split())
