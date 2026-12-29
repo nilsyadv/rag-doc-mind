@@ -1,14 +1,14 @@
 """Calls the configured LLM, and accepts only a complete, well-formed reply."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage
-from langchain_core.runnables import Runnable
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel
 
 from docmind.config import Settings
@@ -33,6 +33,14 @@ _BAD_ENDINGS = {
 }
 
 type StructuredModel = Runnable[list[BaseMessage], dict[str, Any]]
+
+
+class ToolChoice(BaseModel):
+    """The one tool a model wants to use. The caller must check the name and the values."""
+
+    # None if it chose none, or several.
+    name: str | None
+    values: dict[str, Any] = {}
 
 
 @dataclass(frozen=True)
@@ -118,6 +126,40 @@ def load_models(
         _load_structured(settings, settings.llm_model_name, timeout_s, schema),
         _load_structured(settings, backup, timeout_s, schema) if backup else None,
     )
+
+
+def load_tool_models(
+    settings: Settings, tools: Sequence[dict[str, Any]], timeout_s: int
+) -> tuple[StructuredModel, StructuredModel | None]:
+    """Like `load_models`, but a model replies with a `ToolChoice`. It runs no tool itself."""
+    if settings.llm_model_name is None:
+        raise ConfigError(f"set DOCMIND_LLM_MODEL in .env to use {settings.llm_provider}")
+    backup = settings.llm_backup_model
+    return (
+        _load_with_tools(settings, settings.llm_model_name, timeout_s, tools),
+        _load_with_tools(settings, backup, timeout_s, tools) if backup else None,
+    )
+
+
+def _load_with_tools(
+    settings: Settings, name: str, timeout_s: int, tools: Sequence[dict[str, Any]]
+) -> StructuredModel:
+    model = _load_model(settings, name, timeout_s).bind_tools(tools) | RunnableLambda(read_choice)
+    if settings.llm_provider == "ollama":
+        from docmind.generation.ollama import with_clear_errors
+
+        return with_clear_errors(model, name)
+    return model
+
+
+def read_choice(message: AIMessage) -> dict[str, Any]:
+    calls = message.tool_calls
+    choice: ToolChoice | None = ToolChoice(name=None)
+    if message.invalid_tool_calls:
+        choice = None
+    elif len(calls) == 1:
+        choice = ToolChoice(name=calls[0]["name"], values=calls[0]["args"])
+    return {"raw": message, "parsed": choice}
 
 
 def _load_structured(
