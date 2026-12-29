@@ -15,8 +15,8 @@ SPAIN = Turn(question="How much can a hotel in Spain cost?", answer="Up to 90 eu
 @pytest.fixture(scope="module")
 def rewriter() -> Rewriter:
     settings = Settings(_env_file=Path(__file__).parents[2] / ".env")
-    if settings.llm_api_key is None:
-        pytest.skip(f"{settings.llm_api_key_name} is not set")
+    if missing := settings.missing_llm_key:
+        pytest.skip(f"{missing} is not set")
     return load_rewriter(settings)
 
 

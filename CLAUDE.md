@@ -2,7 +2,7 @@
 
 Question answering with citations over PDF, DOCX and text files or pasted text. Answers only from the user's indexed documents, cites file and page (heading for DOCX, which has no fixed pages), and says "not found" when the sources do not contain the answer.
 
-Stack: Python 3.12, LangChain (core, qdrant; every stage passes its `Document`), Qdrant hybrid search (dense + BM25, RRF fused), fastembed (ONNX, CPU) for embeddings and cross-encoder rerank, an answer model chosen by config (Claude, Gemini, Grok or DeepSeek), FastAPI, uv.
+Stack: Python 3.12, LangChain (core, qdrant; every stage passes its `Document`), Qdrant hybrid search (dense + BM25, RRF fused), fastembed (ONNX, CPU) for embeddings and cross-encoder rerank, an answer model chosen by config (Claude, Gemini, Grok, DeepSeek, or a local model with Ollama), FastAPI, uv.
 
 ## Commands
 
@@ -44,7 +44,7 @@ src/docmind/
   cli.py
   ingestion/               loader, chunker, pipeline   (+ ocr, contextual: stubs)
   retrieval/               retriever, rerank                     (+ mmr, filters: stubs)
-  generation/              context, model (calls the LLM, second try, backup), generator, citations
+  generation/              context, model (calls the LLM, second try, backup), ollama (local model), generator, citations
   api/                     app.py, auth.py, deps.py, routes/(ask, documents, health; feedback stub)
   query/                   rewrite (follow-ups)                  (+ decompose, multiquery, router: stubs)
   prompts/                 answer.md, rewrite.md: system prompts (package data)
