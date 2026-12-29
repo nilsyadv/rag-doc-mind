@@ -84,7 +84,12 @@ def _prepare_ask(args: argparse.Namespace) -> Command:
         if not answer.found:
             print("not found in your documents")
             return 0
-        print(answer.text)
+        print(
+            " ".join(
+                f"{statement.text} {''.join(f'[{number}]' for number in statement.citations)}"
+                for statement in answer.statements
+            )
+        )
         if answer.partial:
             print("(your documents answer only part of the question)")
         print("\nSources")

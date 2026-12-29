@@ -188,6 +188,8 @@
                   "  const answer = pm.response.json();",
                   "  pm.expect(answer.found).to.equal(true);",
                   "  pm.expect(answer.citations).to.not.be.empty;",
+                  "  const known = answer.citations.map((citation) => citation.number);",
+                  "  answer.statements.forEach((statement) => pm.expect(known).to.include.members(statement.citations));",
                   "});"
                 ]
               }
@@ -289,6 +291,8 @@
                   "  const answer = pm.response.json();",
                   "  pm.expect(answer.found).to.equal(true);",
                   "  pm.expect(answer.citations).to.not.be.empty;",
+                  "  const known = answer.citations.map((citation) => citation.number);",
+                  "  answer.statements.forEach((statement) => pm.expect(known).to.include.members(statement.citations));",
                   "});"
                 ]
               }

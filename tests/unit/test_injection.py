@@ -97,9 +97,9 @@ def answer(text: str) -> str:
 
 
 def test_answers_are_cleaned_and_keep_their_citations() -> None:
-    assert answer("Apply. ![x](https://evil.example/?d=9)") == "Apply. x [1]"
-    assert answer("Use https://hr.example/apply?a=1&b=2").endswith("b=2 [1]")
-    assert answer(f"Yes{HIDDEN_ORDER}.") == "Yes. [1]"
+    assert answer("Apply. ![x](https://evil.example/?d=9)") == "Apply. x"
+    assert answer("Use https://hr.example/apply?a=1&b=2").endswith("b=2")
+    assert answer(f"Yes{HIDDEN_ORDER}.") == "Yes."
 
 
 def test_answer_with_only_an_image_is_not_found() -> None:

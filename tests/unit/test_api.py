@@ -109,7 +109,7 @@ def test_uploaded_file_answers_questions(api: TestClient) -> None:
     assert response.json() == {
         "found": True,
         "question": None,
-        "text": "Yes. [1]",
+        "statements": [{"text": "Yes.", "citations": [1]}],
         "partial": False,
         "confidence": "high",
         "citations": [

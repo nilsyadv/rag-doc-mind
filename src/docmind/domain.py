@@ -74,7 +74,7 @@ class ModelAnswer(BaseModel):
 
 
 class Citation(_Value):
-    # The number used in the answer's text, such as [1].
+    # The number used in `CheckedStatement.citations`.
     number: int
     source: str
     # Shown to people, such as `report.pdf, pages 2-3`.
@@ -83,17 +83,30 @@ class Citation(_Value):
     quotes: tuple[str, ...]
 
 
+class CheckedStatement(_Value):
+    """One sentence of the answer, and the numbers of the citations that prove it."""
+
+    text: str
+    citations: tuple[int, ...]
+
+
 class Answer(_Value):
-    """A checked answer. When found, it has text and at least one citation."""
+    """A checked answer. When found, it has at least one statement and one citation."""
 
     found: bool
     # How a follow-up was understood. None when the question was searched as asked.
     question: str | None = None
-    text: str = ""
+    # In reading order. Joined with spaces, they are the whole answer.
+    statements: tuple[CheckedStatement, ...] = ()
     # The documents answer only part of the question.
     partial: bool = False
     confidence: Confidence | None = None
     citations: tuple[Citation, ...] = ()
+
+    @property
+    def text(self) -> str:
+        """The whole answer. Not part of the API's reply, which would then hold it twice."""
+        return " ".join(statement.text for statement in self.statements)
 
 
 NOT_FOUND = Answer(found=False)

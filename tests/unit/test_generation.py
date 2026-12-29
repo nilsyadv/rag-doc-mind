@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableLambda
 
 from docmind.config import Settings
-from docmind.domain import NOT_FOUND, Citation, ModelAnswer, Quote, Statement
+from docmind.domain import NOT_FOUND, CheckedStatement, Citation, ModelAnswer, Quote, Statement
 from docmind.errors import ConfigError, GenerationError, ModelBusyError
 from docmind.generation.context import build_messages
 from docmind.generation.generator import Generator, load_generator
@@ -71,7 +71,7 @@ def test_document_text_cannot_pose_as_another_source() -> None:
 def test_answer_keeps_its_citations() -> None:
     answer = generator(FakeModel(reply())).answer("How long?", CHUNKS)
     assert answer.found
-    assert answer.text == "Within 30 days. [1]"
+    assert answer.statements == (CheckedStatement(text="Within 30 days.", citations=(1,)),)
     assert answer.confidence == "high"
     assert answer.citations == (
         Citation(
