@@ -125,6 +125,25 @@ class ChunkStore:
             self._delete(client, source)
         log.info("document_deleted", client=client, source=source)
 
+    def delete_client(self, client: str) -> int:
+        """Delete all documents of one client. Returns the number of chunks."""
+        with _storage_errors("cannot delete the client's documents"):
+            deleted = self._clear(models.Filter(must=[_equals("client", client)]))
+        log.warning("client_cleared", client=client, chunks=deleted)
+        return deleted
+
+    def delete_every_client(self) -> int:
+        """Delete all documents. The empty collection stays, ready for new ones."""
+        with _storage_errors("cannot delete the documents"):
+            deleted = self._clear(models.Filter())  # matches everything
+        log.warning("every_client_cleared", chunks=deleted)
+        return deleted
+
+    def _clear(self, where: models.Filter) -> int:
+        count = self._count(where)
+        self._client.delete(self._collection, models.FilterSelector(filter=where))
+        return count
+
     def search(
         self, question: str, access: Access, limit: int, where: SearchFilter | None = None
     ) -> list[Document]:

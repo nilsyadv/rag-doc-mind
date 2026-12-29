@@ -5,10 +5,10 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Annotated
 
-from fastapi import APIRouter, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, StringConstraints
 
-from docmind.api.deps import Editor, ServicesDep
+from docmind.api.deps import Editor, ServicesDep, check_confirmed
 from docmind.domain import DocumentInfo, Name, Users
 from docmind.ingestion.pipeline import Outcome
 
@@ -24,6 +24,11 @@ class SavedDocument(BaseModel):
     # The name used in citations, and to delete it.
     source: str
     status: Outcome
+
+
+class Cleared(BaseModel):
+    # A document is stored as one or more passages.
+    deleted_passages: int
 
 
 class TextDocument(BaseModel):
@@ -67,6 +72,17 @@ def save_text(body: TextDocument, identity: Editor, services: ServicesDep) -> Sa
     )
     outcome = services.pipeline.ingest_text(body.text, body.name, info)
     return SavedDocument(source=body.name, status=outcome)
+
+
+@router.delete("")
+def clear(
+    identity: Editor,
+    services: ServicesDep,
+    confirm: Annotated[str, Query(description="Write the client's name.")],
+) -> Cleared:
+    """Delete every document of the client, private ones included. This cannot be undone."""
+    check_confirmed(confirm, identity.client)
+    return Cleared(deleted_passages=services.pipeline.clear_client(identity.client))
 
 
 # `path` because documents saved from a folder have names like 2025/report.pdf.
