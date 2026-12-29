@@ -52,6 +52,7 @@ src/docmind/
   cache.py                 AnswerCache for repeated questions, exact words only
   safety/                  injection (hidden characters, links)   (+ access, pii: stubs)
   agent/ graph/ mcp_server.py   stubs: docstring only, not built
+postman/                   collection with every API request (no tokens in it) and its sample file
 evals/                     metrics.py, run.py, datasets/golden_qa.jsonl, datasets/adversarial.jsonl (attacks, run by tests/integration/test_attacks.py), ragbench.py and deepeval_scores.py with datasets/ragbench.jsonl (from T2-RAGBench, CC BY 4.0), example/ (made up, only to try the tool), reports/ (gitignored)
 tests/                     unit/ (fakes), integration/ (real models, opt-in), data/sample.pdf
 scripts/  docs/(architecture.md, decisions.md)  data/ (gitignored)

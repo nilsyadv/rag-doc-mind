@@ -1,0 +1,4 @@
+Acme refund policy
+
+Customers can return items within 45 days of purchase with a receipt.
+Sale items cannot be returned.
