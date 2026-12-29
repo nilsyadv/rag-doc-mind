@@ -21,6 +21,14 @@ class AuthError(DocMindError):
     """A login token is missing, wrong or expired."""
 
 
+class AccountExistsError(DocMindError):
+    """A client or user with this name is there already."""
+
+
+class UnknownAccountError(DocMindError):
+    """There is no such client or user."""
+
+
 class StorageError(DocMindError):
     """The vector database could not be reached or used."""
 

@@ -7,12 +7,13 @@ from functools import partial
 from pathlib import Path
 from textwrap import shorten
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from docmind.api.auth import Identity, Role, load_auth
+from docmind.accounts import AccountName, open_accounts
+from docmind.api.auth import load_auth
 from docmind.config import Settings, get_settings
-from docmind.domain import Access, DocumentInfo, SearchFilter
-from docmind.errors import DocMindError, IngestionError
+from docmind.domain import Access, DocumentInfo, Role, SearchFilter
+from docmind.errors import AccountExistsError, DocMindError, IngestionError
 from docmind.ingestion.loader import SUPPORTED_TYPES
 from docmind.ingestion.pipeline import IngestPipeline, Outcome, open_pipeline
 from docmind.logging import configure_logging, track
@@ -108,11 +109,34 @@ def _who_and_where(args: argparse.Namespace) -> tuple[Access, SearchFilter]:
     return access, SearchFilter(source=args.source, doc_type=args.type, tags=args.tag)
 
 
-def _prepare_token(args: argparse.Namespace) -> Command:
-    identity = Identity(client=args.client, user=args.user, role=args.role)
+def _prepare_user(args: argparse.Namespace) -> Command:
+    try:
+        client, user = TypeAdapter(tuple[AccountName, AccountName]).validate_python(
+            (args.client, args.user)
+        )
+    except ValidationError:
+        raise ValueError("use letters, digits, spaces and . _ @ + - in names") from None
+    role = Role(args.role)
 
     def run(settings: Settings) -> int:
-        print(load_auth(settings).create(identity))
+        accounts = open_accounts(settings)
+        try:
+            accounts.add_client(client)
+        except AccountExistsError:
+            accounts.set_client_active(client, True)
+        try:
+            accounts.add_user(client, user, role)
+        except AccountExistsError:
+            accounts.change_user(client, user, role, active=True)
+        print(f"{user} of {client} can log in as {role}")
+        return 0
+
+    return run
+
+
+def _prepare_token(args: argparse.Namespace) -> Command:
+    def run(settings: Settings) -> int:
+        print(load_auth(settings).create(args.client, args.user))
         return 0
 
     return run
@@ -122,6 +146,7 @@ _PREPARE = {
     "ingest": _prepare_ingest,
     "search": _prepare_search,
     "ask": _prepare_ask,
+    "user": _prepare_user,
     "token": _prepare_token,
 }
 
@@ -156,10 +181,13 @@ def _parser() -> argparse.ArgumentParser:
             "--tag", action="append", default=[], help="repeat to allow any of several"
         )
 
-    token = commands.add_parser("token", help="create a login token for the API")
+    user = commands.add_parser("user", help="let a user log in, or change their role")
+    user.add_argument("--client", required=True, help="added if it is new, turned on if it is off")
+    user.add_argument("--user", required=True)
+    user.add_argument("--role", choices=[role.value for role in Role], default=Role.READER.value)
+    token = commands.add_parser("token", help="create a login token for a user of the API")
     token.add_argument("--client", required=True)
     token.add_argument("--user", required=True)
-    token.add_argument("--role", choices=[role.value for role in Role], default=Role.READER.value)
     return parser
 
 

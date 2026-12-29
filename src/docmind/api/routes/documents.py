@@ -10,9 +10,8 @@ from uuid import UUID
 from fastapi import APIRouter, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, StringConstraints
 
-from docmind.api.auth import Role
 from docmind.api.deps import Editor, LoggedIn, ServicesDep, check_confirmed
-from docmind.domain import Access, DocumentInfo, Name, SearchFilter, Users
+from docmind.domain import Access, DocumentInfo, Name, Role, SearchFilter, Users
 from docmind.ingestion.pipeline import Outcome
 
 router = APIRouter(prefix="/documents", tags=["documents"])

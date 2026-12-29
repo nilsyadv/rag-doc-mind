@@ -23,7 +23,9 @@ uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
 uv run docmind search "question" --client NAME --user NAME [--source FILE] [--type T] [--tag T]...
 uv run docmind ask "question" --client NAME --user NAME   # same filters; sends chunks to the answer model
-uv run docmind token --client NAME --user NAME --role reader|editor|admin   # login token for the API
+uv run docmind user --client NAME --user NAME --role reader|editor|admin   # let a user log in, or change their role
+uv run docmind token --client NAME --user NAME   # login token for the API, only for a user added before
+docker compose exec api docmind user ...   # the same for the API in Docker, which has its own accounts
 ```
 
 Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single process only).
@@ -33,7 +35,7 @@ Set `DOCMIND_QDRANT_URL=:memory:` for a throwaway in-process Qdrant (single proc
 ingest: sha256 file -> skip if Qdrant already holds this version (content, users, type, tags, chunk settings; raise `_FORMAT` in pipeline.py when loading or chunking code changes) -> load into sections (PDF: per page, DOCX: per heading, text: whole) -> pack whole sentences into chunks (400 embedding tokens, 20% overlap; PDF chunks may cross pages, DOCX chunks never cross a heading and always contain it) -> stable uuid5 chunk ids -> embed dense and BM25 -> upsert with client, allowed users, upload date, type and tags -> delete the source's old chunks.
 ask: a follow-up is first rewritten as a full question (`query/rewrite.py`, last 3 turns; a first question is not) -> hybrid search top 20 -> cross-encoder rerank (adds `relevance`, 0 to 1) -> drop below `min_relevance` (0, so off, by default) -> top 5 -> answer model structured output (`found`, `statements` with exact quotes, `partial`, `confidence`) -> `check_answer` (`generation/citations.py`): every statement needs a quote that is in its source, and every number must be in its quotes (or repeat the question, such as "in 2019", if the cited source has it, the answer adds no calculation and no other document found holds more of the names in the question), or the whole answer becomes "not found" (`answer_rejected` in the log). The answer is a list of `statements`, each with the numbers of its citations. `Answer.text` joins them for our own code and is not in the API's reply; an app joins them itself, also to send them back as `history`. A busy or slow model gets one more try (`DOCMIND_LLM_BACKUP_MODEL` if set, same provider), then `ModelBusyError` (API: 503 with `Retry-After`). A rejected request is not tried again. An answer cut off by the token limit is `AnswerTooLongError` (API: 422). Ollama is held to 6 statements with 2 quotes each, and an answer that uses all 6 is marked `partial`. The API keeps checked answers in memory (`cache.py`), keyed by the question's words and the exact chunks sent. Search always runs first with the user's access, so never look in the cache before it. The caller sends the chat as `history` with each question. DocMind stores none, uses it only for rewriting, and never as a source.
 
-api: JWT (HS256) in `Authorization: Bearer` -> client, user and role come only from the token -> `reader` can ask, `editor` can also add and delete, `admin` can ask and delete the documents of every client. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `DELETE /documents?confirm=CLIENT` (all of the client's documents), `DELETE /admin/documents?confirm=all clients` (everything), `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
+api: JWT (HS256) in `Authorization: Bearer` -> client and user come only from the token, and the role and whether they may still log in from `accounts.db` in `DOCMIND_DATA_DIR` (SQLite, `accounts.py`), looked up for each request -> `reader` can ask, `editor` can also add and delete, `admin` can ask and delete the documents of every client. `POST /ask`, `POST /documents`, `POST /documents/text`, `DELETE /documents/{source}`, `DELETE /documents?confirm=CLIENT` (all of the client's documents), `DELETE /admin/documents?confirm=all clients` (everything), `GET /health`. Endpoints are plain `def`, so slow work runs in threads.
 
 logs: JSON lines on stderr, level from `DOCMIND_LOG_LEVEL`. `track` (`logging.py`) gives each request or command a `track_id`, which the logger adds to every line, so never pass it as a parameter. A caller may send its own as `X-Track-Id`. Every reply has that header, and every error reply also has `track_id`. Wrap slow work in `step("name")`: it logs start and end at DEBUG, and its time goes into `steps_ms` of the `request` line at INFO. For Ollama this includes `model_load`, `model_read` and `model_write`.
 
@@ -42,6 +44,7 @@ logs: JSON lines on stderr, level from `DOCMIND_LOG_LEVEL`. `track` (`logging.py
 ```
 src/docmind/
   config.py  domain.py  errors.py  logging.py  utils.py
+  accounts.py              clients and users who may log in (SQLite), never deleted, only turned off
   embeddings.py            fastembed dense (LangChain Embeddings) and BM25 (FastEmbedSparse)
   index.py                 ChunkStore: save, delete, hybrid search (LangChain QdrantVectorStore)
   rag.py                   RagService + build_service wiring

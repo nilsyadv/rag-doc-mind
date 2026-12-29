@@ -1,5 +1,6 @@
 """Plain data types shared across stages. Values are checked when they are created."""
 
+from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
@@ -11,6 +12,15 @@ Users = Annotated[tuple[Name, ...], Field(min_length=1)]
 
 class _Value(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class Role(StrEnum):
+    READER = "reader"
+    # Can also add, replace and delete any document of the client.
+    EDITOR = "editor"
+    # Can ask, manage clients and users, and delete the documents of every client. For whoever
+    # runs DocMind.
+    ADMIN = "admin"
 
 
 class DocumentInfo(_Value):
