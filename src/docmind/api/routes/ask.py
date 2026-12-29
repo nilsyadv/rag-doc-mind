@@ -25,6 +25,8 @@ class AskRequest(BaseModel):
 
 @router.post("/ask")
 def ask(body: AskRequest, identity: LoggedIn, services: ServicesDep) -> Answer:
+    # Before the search, so that a refused question costs nothing.
+    services.accounts.count_question(identity.client)
     access = Access(client=identity.client, user=identity.user)
     where = SearchFilter(source=body.source, doc_type=body.doc_type, tags=body.tags)
     return services.rag.ask(body.question, access, where, body.history)

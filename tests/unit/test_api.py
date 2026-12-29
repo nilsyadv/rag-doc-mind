@@ -572,6 +572,8 @@ ACCOUNT_CALLS = [
     ("PATCH", "/admin/clients/acme/users/asha", {"role": "admin"}),
     ("POST", "/admin/clients/acme/users/asha/tokens", None),
     ("DELETE", "/admin/clients/acme/users/asha/tokens", None),
+    ("GET", "/admin/clients/acme/limits", None),
+    ("PATCH", "/admin/clients/acme/limits", {"documents": 5}),
 ]
 
 
@@ -664,3 +666,66 @@ def test_account_mistakes_are_explained(api: TestClient) -> None:
         body = {"name": name, "role": "reader"}
         assert api.post(f"{root}/acme/users", headers=admin, json=body).status_code == 422
         assert api.post(root, headers=admin, json={"name": name}).status_code == 422
+
+
+def test_question_limit_stops_before_the_model(
+    api: TestClient, accounts: Accounts, llm: FakeLlm
+) -> None:
+    upload(api)
+    assert sources(api, login(client="globex")) == []
+    accounts.change_limits("acme", {"questions_per_minute": 2})
+    assert sources(api, login()) == sources(api, login(user="ravi")) == ["note.txt"]
+    sent = len(llm.sent)
+    refused = api.post("/ask", headers=login(), json={"question": "something new?"})
+    assert refused.status_code == 429
+    assert 1 <= int(refused.headers["retry-after"]) <= 60
+    assert "2 questions per minute" in refused.json()["detail"]
+    assert len(llm.sent) == sent
+    # Everything else, and every other client, goes on.
+    assert listed(api, login()) == ["note.txt"]
+    assert sources(api, login(client="globex")) == []
+
+
+def test_unusable_question_is_not_counted(api: TestClient, accounts: Accounts) -> None:
+    api.post("/ask", headers=login(), json={"question": ""})
+    assert accounts.questions_asked("acme") == (0, 0)
+
+
+def test_full_client_can_only_replace_documents(api: TestClient, accounts: Accounts) -> None:
+    upload(api, name="a.txt")
+    upload(api, name="b.txt", content=b"many words " * 200)
+    accounts.change_limits("acme", {"documents": 2})
+    refused = upload(api, name="c.txt")
+    assert refused.status_code == 409
+    assert "delete one first" in refused.json()["detail"]
+    text = {"name": "c", "text": "Some text."}
+    assert api.post("/documents/text", headers=login(), json=text).status_code == 409
+    assert upload(api, name="a.txt", content=b"New text.").json()["status"] == "saved"
+    globex = login(client="globex")
+    assert api.post("/documents/text", headers=globex, json=text).status_code == 200
+    api.delete("/documents/b.txt", headers=login())
+    assert upload(api, name="c.txt").status_code == 200
+
+
+def test_admin_sees_and_changes_limits(api: TestClient) -> None:
+    upload(api)
+    sources(api, login())
+    admin = login(client="ops", user="root", role=Role.ADMIN)
+    path = "/admin/clients/acme/limits"
+    assert api.get(path, headers=admin).json() == {
+        "questions_per_minute": {"limit": 10, "used": 1},
+        "questions_per_day": {"limit": 200, "used": 1},
+        "documents": {"limit": 100, "used": 1},
+    }
+
+    def limits_after(change: dict[str, Any]) -> list[int]:
+        assert api.patch(path, headers=admin, json=change).status_code == 204
+        return [row["limit"] for row in api.get(path, headers=admin).json().values()]
+
+    assert limits_after({"questions_per_day": 5, "documents": 3}) == [10, 5, 3]
+    assert limits_after({"questions_per_day": None}) == [10, 200, 3]
+    for bad in (0, -1, "many", 10**9):
+        assert api.patch(path, headers=admin, json={"documents": bad}).status_code == 422
+    for method in ("GET", "PATCH"):
+        unknown = api.request(method, "/admin/clients/none/limits", headers=admin, json={})
+        assert unknown.status_code == 404

@@ -23,6 +23,8 @@ from docmind.errors import (
     IngestionError,
     ModelBusyError,
     StorageError,
+    TooManyDocumentsError,
+    TooManyQuestionsError,
     UnknownAccountError,
 )
 from docmind.logging import configure_logging, get_logger, track
@@ -62,10 +64,13 @@ async def _on_error(_request: Request, err: Exception) -> JSONResponse:
         # Written for the person who sent the document or the question.
         case IngestionError() | AnswerTooLongError():
             code, detail = status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)
-        case AccountExistsError():
+        case AccountExistsError() | TooManyDocumentsError():
             code, detail = status.HTTP_409_CONFLICT, str(err)
         case UnknownAccountError():
             code, detail = status.HTTP_404_NOT_FOUND, str(err)
+        case TooManyQuestionsError():
+            code, detail = status.HTTP_429_TOO_MANY_REQUESTS, str(err)
+            headers["Retry-After"] = str(err.retry_after_s)
         case ModelBusyError():
             code, detail = status.HTTP_503_SERVICE_UNAVAILABLE, str(err)
             headers["Retry-After"] = "60"

@@ -12,7 +12,7 @@ from langchain_core.documents import Document
 from docmind.config import Settings
 from docmind.domain import DocumentInfo
 from docmind.embeddings import load_embeddings
-from docmind.errors import IngestionError
+from docmind.errors import IngestionError, TooManyDocumentsError
 from docmind.index import ChunkStore, open_store
 from docmind.ingestion.chunker import Chunker, load_token_counter
 from docmind.ingestion.loader import load_file, load_text
@@ -36,19 +36,32 @@ class IngestPipeline:
         # document saved together could mix.
         self._lock = Lock()
 
-    def ingest_file(self, path: Path, info: DocumentInfo, source: str | None = None) -> Outcome:
-        """`source` is the name used in citations. It defaults to the file name."""
+    def ingest_file(
+        self,
+        path: Path,
+        info: DocumentInfo,
+        source: str | None = None,
+        max_documents: int | None = None,
+    ) -> Outcome:
+        """`source` is the name used in citations. It defaults to the file name.
+
+        With `max_documents`, a client that has that many can only replace the ones it has.
+        """
         name = source or path.name
         try:
             content_hash = sha256_file(path)
         except OSError as err:
             raise IngestionError(f"{name}: cannot open file ({err.strerror})") from err
-        return self._ingest(name, content_hash, info, lambda: load_file(path, name))
+        return self._ingest(name, content_hash, info, lambda: load_file(path, name), max_documents)
 
-    def ingest_text(self, text: str, source: str, info: DocumentInfo) -> Outcome:
+    def ingest_text(
+        self, text: str, source: str, info: DocumentInfo, max_documents: int | None = None
+    ) -> Outcome:
         documents = load_text(text, source)
         origin = documents[0].metadata
-        return self._ingest(origin["source"], origin["content_hash"], info, lambda: documents)
+        return self._ingest(
+            origin["source"], origin["content_hash"], info, lambda: documents, max_documents
+        )
 
     def clear_client(self, client: str) -> int:
         """Delete all of a client's documents. Waits for a running upload, so none is left half."""
@@ -65,11 +78,20 @@ class IngestPipeline:
         content_hash: str,
         info: DocumentInfo,
         load: Callable[[], list[Document]],
+        max_documents: int | None,
     ) -> Outcome:
         version = self._version(content_hash, info)
         with self._lock:
             if self._store.has_version(info.client, source, version):
                 return Outcome.UNCHANGED
+            if (
+                max_documents is not None
+                and self._store.count_documents(info.client) >= max_documents
+                and not self._store.has_document(info.client, source)
+            ):
+                raise TooManyDocumentsError(
+                    f"your organization may store {max_documents} documents, delete one first"
+                )
             with step("load") as result:
                 documents = load()
                 result["sections"] = len(documents)

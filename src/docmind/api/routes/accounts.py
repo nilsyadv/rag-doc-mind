@@ -1,7 +1,9 @@
 """Clients, their users and login tokens. Admins only."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from docmind.accounts import AccountName, Client, User
 from docmind.api.deps import ServicesDep, only_admins
@@ -31,6 +33,28 @@ class UserChange(BaseModel):
 
 class Token(BaseModel):
     token: str
+
+
+Limit = Annotated[int, Field(ge=1, le=1_000_000)]
+
+
+class LimitsChange(BaseModel):
+    # Leave out what should stay as it is. Null goes back to the default.
+    questions_per_minute: Limit | None = None
+    questions_per_day: Limit | None = None
+    documents: Limit | None = None
+
+
+class Usage(BaseModel):
+    limit: int
+    used: int
+
+
+class ClientUsage(BaseModel):
+    questions_per_minute: Usage
+    # In the last 24 hours.
+    questions_per_day: Usage
+    documents: Usage
 
 
 @router.get("")
@@ -74,3 +98,20 @@ def create_token(client: str, user: str, services: ServicesDep) -> Token:
 def cancel_tokens(client: str, user: str, services: ServicesDep) -> None:
     """Every token of the user stops working. They can get a new one."""
     services.accounts.cancel_tokens(client, user)
+
+
+@router.get("/{client}/limits")
+def show_limits(client: str, services: ServicesDep) -> ClientUsage:
+    limits = services.accounts.limits(client)
+    minute, day = services.accounts.questions_asked(client)
+    return ClientUsage(
+        questions_per_minute=Usage(limit=limits.questions_per_minute, used=minute),
+        questions_per_day=Usage(limit=limits.questions_per_day, used=day),
+        documents=Usage(limit=limits.documents, used=services.store.count_documents(client)),
+    )
+
+
+@router.patch("/{client}/limits", status_code=status.HTTP_204_NO_CONTENT)
+def change_limits(client: str, body: LimitsChange, services: ServicesDep) -> None:
+    """Works at once. A client with more documents than its new limit keeps them."""
+    services.accounts.change_limits(client, body.model_dump(exclude_unset=True))
