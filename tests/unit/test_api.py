@@ -155,11 +155,12 @@ CALLS: list[Callable[[TestClient, Headers], Any]] = [
     lambda api, headers: api.post("/ask", headers=headers, json={"question": "why?"}),
     lambda api, headers: api.delete("/documents?confirm=acme", headers=headers),
     lambda api, headers: api.delete("/admin/documents?confirm=all clients", headers=headers),
+    lambda api, headers: api.get("/documents", headers=headers),
 ]
-CALL_NAMES = ["upload", "text", "delete", "ask", "clear", "clear every client"]
+CALL_NAMES = ["upload", "text", "delete", "ask", "clear", "clear every client", "list"]
 
 
-@pytest.mark.parametrize("call", CALLS[:3] + CALLS[4:], ids=CALL_NAMES[:3] + CALL_NAMES[4:])
+@pytest.mark.parametrize("call", CALLS[:3] + CALLS[4:6], ids=CALL_NAMES[:3] + CALL_NAMES[4:6])
 def test_readers_cannot_change_documents(
     api: TestClient, call: Callable[[TestClient, Headers], Any]
 ) -> None:
@@ -465,3 +466,74 @@ def test_two_requests_at_once_keep_their_own_track_id(
     }
     assert events["one"] == events["two"]
     assert len(events["one"]) + len(events["two"]) == len(lines)
+
+
+def listed(api: TestClient, headers: Headers, **params: Any) -> list[str]:
+    response = api.get("/documents", headers=headers, params=params)
+    assert response.status_code == 200
+    return [document["source"] for document in response.json()["documents"]]
+
+
+def test_list_shows_the_details_but_no_text(api: TestClient) -> None:
+    upload(api, users=["mei"], doc_type="policy", tags=["hr"])
+    reply = api.get("/documents", headers=login())
+    [document] = reply.json()["documents"]
+    assert datetime.fromisoformat(document.pop("uploaded_at")).tzinfo
+    assert document == {
+        "source": "note.txt",
+        "doc_type": "policy",
+        "tags": ["hr"],
+        "passages": 1,
+        "users": ["mei"],
+    }
+    assert reply.json()["next"] is None
+    assert "Some text" not in reply.text
+
+
+def test_list_follows_the_role(api: TestClient) -> None:
+    upload(api, name="open.txt")
+    upload(api, name="private.txt", users=["mei"])
+    reader = api.get("/documents", headers=login(role=Role.READER)).json()["documents"]
+    assert [document["source"] for document in reader] == ["open.txt"]
+    # That others may read less or more is not a reader's business.
+    assert "users" not in reader[0]
+    assert listed(api, login(user="mei", role=Role.READER)) == ["open.txt", "private.txt"]
+    for role in (Role.EDITOR, Role.ADMIN):
+        assert listed(api, login(role=role)) == ["open.txt", "private.txt"]
+        assert listed(api, login(client="globex", role=role)) == []
+    assert api.get("/documents", headers=login()).json()["documents"][0]["users"] is None
+
+
+def test_list_can_be_narrowed(api: TestClient) -> None:
+    upload(api, name="a.txt", doc_type="policy", tags=["hr"])
+    upload(api, name="b.txt", doc_type="policy", tags=["tax"])
+    upload(api, name="c.txt")
+    assert listed(api, login(), doc_type="policy") == ["a.txt", "b.txt"]
+    assert listed(api, login(), tags=["hr", "other"]) == ["a.txt"]
+    assert listed(api, login(), doc_type="invoice") == []
+
+
+def test_long_list_comes_in_pages(api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("docmind.api.routes.documents._PAGE_SIZE", 2)
+    names = [f"{number}.txt" for number in range(5)]
+    for name in names:
+        upload(api, name=name)
+    upload(api, name="private.txt", users=["mei"])
+    headers, seen, after, pages = login(role=Role.READER), [], None, 0
+    while after or not pages:
+        reply = api.get("/documents", headers=headers, params={"after": after} if after else {})
+        seen += [document["source"] for document in reply.json()["documents"]]
+        after, pages = reply.json()["next"], pages + 1
+    assert (sorted(seen), pages) == (names, 3)
+    assert api.get("/documents?after=nonsense", headers=headers).status_code == 422
+
+
+def test_page_of_another_client_gives_nothing(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("docmind.api.routes.documents._PAGE_SIZE", 1)
+    for name in ("a.txt", "b.txt"):
+        upload(api, name=name)
+    after = api.get("/documents", headers=login()).json()["next"]
+    assert after
+    assert listed(api, login(client="globex"), after=after) == []

@@ -230,3 +230,21 @@ def test_save_needs_exactly_one_document(store: ChunkStore, documents: list[Docu
 def test_unsafe_details_are_rejected(create: Callable[[], object]) -> None:
     with pytest.raises(ValidationError):
         create()
+
+
+def test_list_has_each_document_once(store: ChunkStore) -> None:
+    info = DocumentInfo(client="acme", doc_type="policy", tags=("hr",))
+    store.save(chunks("one", "two", "three"), info, "v1")
+    store.save(chunks("new", "two"), info, "v2")
+    store.save(
+        chunks("one", source="b.pdf"), DocumentInfo(client="acme", allowed_users=("ravi",)), "v1"
+    )
+    everything, after = store.list_client("acme", SearchFilter(), limit=10)
+    by_name = {document.source: document for document in everything}
+    assert (len(everything), after) == (2, None)
+    assert by_name["report.pdf"].passages == 2
+    assert by_name["report.pdf"].uploaded_at == START
+    assert by_name["report.pdf"].allowed_users is None
+    assert by_name["b.pdf"].allowed_users == ("ravi",)
+    readable, _ = store.list_readable(ASHA, SearchFilter(), limit=10)
+    assert [document.source for document in readable] == ["report.pdf"]

@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
@@ -14,7 +15,7 @@ from qdrant_client import QdrantClient, models
 from qdrant_client.http.exceptions import ApiException
 
 from docmind.config import Settings
-from docmind.domain import Access, DocumentInfo, SearchFilter
+from docmind.domain import Access, DocumentInfo, SearchFilter, StoredDocument
 from docmind.errors import StorageError
 from docmind.logging import get_logger
 
@@ -36,6 +37,7 @@ _INDEXES: dict[str, models.PayloadSchemaType | models.KeywordIndexParams] = {
     "doc_type": models.PayloadSchemaType.KEYWORD,
     "tags": models.PayloadSchemaType.KEYWORD,
     "uploaded_at": models.PayloadSchemaType.DATETIME,
+    "chunk_index": models.PayloadSchemaType.INTEGER,
 }
 
 
@@ -153,6 +155,38 @@ class ChunkStore:
                 question, k=limit, filter=_search_filter(access, where or SearchFilter())
             )
 
+    def list_readable(
+        self, access: Access, where: SearchFilter, limit: int, after: str | None = None
+    ) -> tuple[list[StoredDocument], str | None]:
+        """The documents this user may read, in no useful order.
+
+        The second value is the `after` of the next page, or None on the last one.
+        """
+        return self._list(_search_filter(access, where), limit, after)
+
+    def list_client(
+        self, client: str, where: SearchFilter, limit: int, after: str | None = None
+    ) -> tuple[list[StoredDocument], str | None]:
+        """Every document of the client, private ones included. Only for people who manage them."""
+        must = [_equals("client", client), *_limits(where)]
+        return self._list(models.Filter(must=must), limit, after)
+
+    def _list(
+        self, where: models.Filter, limit: int, after: str | None
+    ) -> tuple[list[StoredDocument], str | None]:
+        # Every document has exactly one first chunk, and each chunk has all the details.
+        first = models.FieldCondition(key="metadata.chunk_index", match=models.MatchValue(value=0))
+        with _storage_errors("cannot list documents"):
+            points, following = self._client.scroll(
+                self._collection,
+                scroll_filter=models.Filter(must=[where, first]),
+                limit=limit,
+                offset=after,
+                with_payload=["metadata"],
+            )
+        found = [_stored_document(point.payload["metadata"]) for point in points if point.payload]
+        return found, None if following is None else str(following)
+
     def _delete(self, client: str, source: str, keep: models.HasIdCondition | None = None) -> None:
         old = _document(client, source, must_not=[keep] if keep else [])
         self._client.delete(self._collection, models.FilterSelector(filter=old))
@@ -200,7 +234,13 @@ def _search_filter(access: Access, where: SearchFilter) -> models.Filter:
     must: list[models.Condition] = [
         _equals("client", access.client),
         _any_of("allowed_users", [access.user, EVERYONE]),
+        *_limits(where),
     ]
+    return models.Filter(must=must)
+
+
+def _limits(where: SearchFilter) -> list[models.Condition]:
+    must: list[models.Condition] = []
     if where.source:
         must.append(_equals("source", where.source))
     if where.doc_type:
@@ -210,7 +250,19 @@ def _search_filter(access: Access, where: SearchFilter) -> models.Filter:
     if where.uploaded_from or where.uploaded_to:
         dates = models.DatetimeRange(gte=where.uploaded_from, lte=where.uploaded_to)
         must.append(models.FieldCondition(key="metadata.uploaded_at", range=dates))
-    return models.Filter(must=must)
+    return must
+
+
+def _stored_document(metadata: dict[str, Any]) -> StoredDocument:
+    users = metadata["allowed_users"]
+    return StoredDocument(
+        source=metadata["source"],
+        doc_type=metadata["doc_type"],
+        tags=metadata["tags"],
+        uploaded_at=metadata["uploaded_at"],
+        passages=metadata["chunk_count"],
+        allowed_users=None if EVERYONE in users else users,
+    )
 
 
 def _equals(name: str, value: str) -> models.FieldCondition:

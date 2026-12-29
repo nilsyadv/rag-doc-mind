@@ -1,20 +1,24 @@
-"""Adding and removing documents. Editors only."""
+"""Listing documents for everyone, and adding and removing them for editors."""
 
 import shutil
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, StringConstraints
 
-from docmind.api.deps import Editor, ServicesDep, check_confirmed
-from docmind.domain import DocumentInfo, Name, Users
+from docmind.api.auth import Role
+from docmind.api.deps import Editor, LoggedIn, ServicesDep, check_confirmed
+from docmind.domain import Access, DocumentInfo, Name, SearchFilter, Users
 from docmind.ingestion.pipeline import Outcome
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 _MAX_NAME_CHARS = 200
+_PAGE_SIZE = 100
 SourceName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=_MAX_NAME_CHARS)
 ]
@@ -24,6 +28,23 @@ class SavedDocument(BaseModel):
     # The name used in citations, and to delete it.
     source: str
     status: Outcome
+
+
+class ListedDocument(BaseModel):
+    source: str
+    doc_type: str | None
+    tags: tuple[str, ...]
+    uploaded_at: datetime
+    # A document is stored as one or more passages.
+    passages: int
+    # Who may read it, or null for everyone in the client. Readers do not get this field.
+    users: tuple[str, ...] | None = None
+
+
+class DocumentPage(BaseModel):
+    documents: list[ListedDocument]
+    # Send this as `after` to get the next page. Null on the last page.
+    next: UUID | None
 
 
 class Cleared(BaseModel):
@@ -38,6 +59,33 @@ class TextDocument(BaseModel):
     users: Users | None = None
     doc_type: Name | None = None
     tags: tuple[Name, ...] = ()
+
+
+# Without the fields that were not set, so that readers do not see `users`.
+@router.get("", response_model_exclude_unset=True)
+def list_documents(
+    identity: LoggedIn,
+    services: ServicesDep,
+    doc_type: Name | None = None,
+    tags: Annotated[list[Name] | None, Query(description="Has at least one of these.")] = None,
+    after: Annotated[UUID | None, Query(description="`next` of the page before.")] = None,
+) -> DocumentPage:
+    """Readers get the documents they may read. Others get all of the client's documents."""
+    where = SearchFilter(doc_type=doc_type, tags=tuple(tags or ()))
+    start = str(after) if after else None
+    is_reader = identity.role is Role.READER
+    if is_reader:
+        access = Access(client=identity.client, user=identity.user)
+        found, following = services.store.list_readable(access, where, _PAGE_SIZE, start)
+    else:
+        found, following = services.store.list_client(identity.client, where, _PAGE_SIZE, start)
+    documents = []
+    for document in sorted(found, key=lambda document: document.source):
+        listed = ListedDocument(**document.model_dump(exclude={"allowed_users"}))
+        if not is_reader:
+            listed.users = document.allowed_users
+        documents.append(listed)
+    return DocumentPage(documents=documents, next=UUID(following) if following else None)
 
 
 @router.post("")
