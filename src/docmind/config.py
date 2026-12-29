@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     # Groq hosts open models. It is not xAI, which makes Grok.
     groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
 
+    # Only for questions to the web, which are sent to Tavily.
+    tavily_api_key: SecretStr | None = Field(default=None, validation_alias="TAVILY_API_KEY")
+
     # Signs the API's login tokens. Changing it cancels every token.
     auth_secret: SecretStr | None = None
     token_hours: int = Field(default=8, ge=1)

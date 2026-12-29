@@ -1,4 +1,4 @@
-.PHONY: eval-email eval-database install test lint fmt typecheck audit test-integration up up-all down run eval eval-answers ragbench
+.PHONY: eval-web eval-email eval-database install test lint fmt typecheck audit test-integration up up-all down run eval eval-answers ragbench
 
 # Every answer model's library, for development. A client needs only `uv sync --extra claude`.
 install:
@@ -36,6 +36,11 @@ eval-database:
 # Are the main points of 12 made-up emails there, and do the 3 attacks fail? One call for each.
 eval-email:
 	uv run python -m evals.email
+
+# 10 questions to the live web (10 Tavily credits), and 3 made-up pages with attacks.
+# Only the attacks, without Tavily: ARGS="--attacks"
+eval-web:
+	uv run python -m evals.web $(ARGS)
 
 # Also calls the answer model, which costs money and sends it extracts of the documents.
 eval-answers:

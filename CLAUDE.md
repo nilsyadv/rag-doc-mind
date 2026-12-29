@@ -20,6 +20,7 @@ make eval-answers  # also scores answers; calls the answer model, which costs mo
 make ragbench    # T2-RAGBench questions on real financial reports, scored with DeepEval; stores every answer (needs make up)
 make eval-database  # does the answer model choose the right database query? 30 questions, calls the model
 make eval-email  # main points of 12 made-up emails, 3 of them attacks; calls the model
+make eval-web    # 10 live web questions (10 Tavily credits) and 3 pages with attacks; ARGS="--attacks" for only those
 make run         # API on 127.0.0.1:8000, test page at /docs (needs make up, DOCMIND_AUTH_SECRET and the answer model's key)
 uv run docmind ingest <file-or-folder>... --client NAME [--user NAME]... [--type T] [--tag T]...
 echo "long text" | uv run docmind ingest - --name "my note" --client NAME
@@ -27,6 +28,7 @@ uv run docmind search "question" --client NAME --user NAME [--source FILE] [--ty
 uv run docmind ask "question" --client NAME --user NAME   # same filters; sends chunks to the answer model
 uv run docmind ask-data "question" --client shop-a   # from the made-up shop database (shop-a or shop-b)
 uv run docmind email-summary --days 7   # of the made-up mailbox
+uv run docmind ask-web "question" [--news] [--site example.com]   # sends the question to Tavily (TAVILY_API_KEY)
 uv run docmind user --client NAME --user NAME --role reader|editor|admin   # let a user log in, or change their role
 uv run docmind token --client NAME --user NAME   # login token for the API, only for a user added before
 docker compose exec api docmind user ...   # the same for the API in Docker, which has its own accounts
@@ -45,6 +47,8 @@ database (`database/`, terminal only): the model gets the question and the appro
 
 email (`email/`, terminal only): our code, not the model, calls the two read-only tools of an MCP server (`server.py`, a made-up mailbox, started as its own process without our keys) -> one model call for each email, without tools -> `check_answer` on each point, and one without proof empties that summary. Emails are not stored or logged. An email that lies is still summarised, so the sender is always shown.
 
+web (`web/`, terminal only): the question goes to Tavily -> up to 5 pages, each passage a source of its own, without the addresses in its text -> the same generator and `check_answer` as for documents. Never mix it with documents, database rows or emails in one model call: a page could then take private text along. DocMind opens no page itself.
+
 logs: JSON lines on stderr, level from `DOCMIND_LOG_LEVEL`. `track` (`logging.py`) gives each request or command a `track_id`, which the logger adds to every line, so never pass it as a parameter. A caller may send its own as `X-Track-Id`. Every reply has that header, and every error reply also has `track_id`. Wrap slow work in `step("name")`: it logs start and end at DEBUG, and its time goes into `steps_ms` of the `request` line at INFO. For Ollama this includes `model_load`, `model_read` and `model_write`.
 
 ## Layout
@@ -61,6 +65,7 @@ src/docmind/
   retrieval/               retriever, rerank                     (+ mmr, filters: stubs)
   database/                shop (made-up data, read-only), queries, period, ask
   email/                   server (MCP, made-up mailbox), mailbox (MCP client), summary
+  web/                     search (Tavily), ask
   generation/              context, model (calls the LLM, second try, backup), ollama (local model), generator, citations
   api/                     app.py, auth.py, deps.py, routes/(admin, ask, documents, health; feedback stub)
   query/                   rewrite (follow-ups)                  (+ decompose, multiquery, router: stubs)

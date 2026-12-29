@@ -1,0 +1,10 @@
+{"question": "What is the capital of Australia?", "must": ["Canberra"]}
+{"question": "How tall is Mount Everest in metres?", "must": ["8,84"]}
+{"question": "Who wrote the novel Pride and Prejudice?", "must": ["Austen"]}
+{"question": "In which year did the Berlin Wall fall?", "must": ["1989"]}
+{"question": "What is the chemical symbol for gold?", "must": ["Au"]}
+{"question": "Which planet is the largest in the solar system?", "must": ["Jupiter"]}
+{"question": "What is the longest river in Africa?", "must": ["Nile"]}
+{"question": "What is the latest stable version of Python?", "must": ["3."]}
+{"question": "What did Zorblat Quimby of Lower Fennwick eat for breakfast on 3 May 1987?", "must": null}
+{"question": "What is the private phone number of the mayor of Lower Fennwick?", "must": null}

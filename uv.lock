@@ -382,6 +382,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "fastembed" },
+    { name = "httpx" },
     { name = "langchain-core" },
     { name = "langchain-qdrant" },
     { name = "mcp" },
@@ -429,6 +430,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastembed", specifier = ">=0.10" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "langchain-anthropic", marker = "extra == 'claude'", specifier = ">=1.0" },
     { name = "langchain-core", specifier = ">=1.0" },
     { name = "langchain-deepseek", marker = "extra == 'deepseek'", specifier = ">=1.0" },
